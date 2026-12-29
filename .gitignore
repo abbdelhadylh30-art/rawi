@@ -3,3 +3,4 @@ data/
 out/
 *.tmp
 .DS_Store
+.scratch/

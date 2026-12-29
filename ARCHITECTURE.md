@@ -5,10 +5,18 @@ Rawi is an AI director for websites: it reads a site, writes a plan of scenes, p
 ## The flow
 
 ```
- URL ──► Read the site ──► Plan ──► Approve ──► Narrate ──► Record (per viewport) ──► Edit ──► Files
-         discover.ts       director.ts   studio      narrate.ts     record.ts            post.ts
-                                          (you)
+ URL ──► Understand ──► Map ──► [select] ──► Plan (AI or rules) ──► Review ──► Approve ──► Narrate ──► Fit ──► Record ──► Edit ──► Checks ──► Files
+         explore.ts     classify.ts  you     ai/director.ts       model     you      narrate.ts  timeline.ts  record.ts   post.ts   evaluate.ts
+                                              + ai/validate.ts
 ```
+
+*Understand* is a bounded, same-origin crawl (`src/intelligence/`): page, depth and time limits, `robots.txt` respected, sign-in/cart/admin areas never entered, two 404s in a link family end it. Each page's structure is read by `extract.ts` (headings, sections, navigation, CTAs, forms without values, controls classified and judged safe or not, repeated item groups, framework hints) and screenshotted (desktop always, phone for the entry page). `classify.ts` turns pages into **segments** (by path section and type), **features** (the safe, telling interactions) and **journeys** (multi-page trips), and infers purpose and audience from the page's own words with a confidence. `refine.ts` lets a model sharpen wording — every id it mentions must already exist and anything that fails validation is dropped. `validateAnalysis` checks references, ranges and text before a map is stored. Maps are stored per site (`data/analyses/`) and reused while the entry page is unchanged.
+
+*Plan* has two directors. The **rule-based director** (`director.ts`, unchanged) reads the entry page's controls. The **AI director** (`ai/director.ts`) shows the model the map — pages it may use, their safe controls, the user's selection, a time budget — with the website content wrapped as untrusted data and hard rules (only listed pages and controls, typing only into listed search controls, never submit, log in, pay or leave the site). Its reply goes through the **browser action validator** (`ai/validate.ts`): unknown pages and controls, unsafe controls, typing into non-search fields, disallowed keys and ungrounded narration are removed and recorded; a plan left with fewer than two scenes is rejected and the rule director plans instead, with a journey through the selected catalog when the map offers one. Every step the recorder performs is re-checked immediately before it happens (`unsafeReason`), and `navigate` steps only reach discovered pages.
+
+*Review* (`planning.ts`): `judgeScript` scores the script when a model is configured — labelled as an opinion of the writing, not engagement. Grounding failures in the script are **blockers** that stop approval (`409`) until fixed or explicitly overridden (audited).
+
+*Fit* (`timeline.ts`): once narration is synthesized the clip lengths are exact, so the storyboard is sized to the target (drop lowest-priority scenes, tighten waits, lengthen holds) before anything is recorded; the editor never plays footage faster than 1.5×. The target length is then a blocking check on the export along with frame size, narration track, black gaps, playback readiness and duration; a failed blocking check blocks download links until overridden.
 
 | Stage | What it does | Output |
 | --- | --- | --- |

@@ -5,6 +5,7 @@
  * model fails to ground.
  */
 import type { CreativeBrief, CreativeMode, CreativeOptions, Hook, NarrationLang, Plan, Scene, Script, ScriptScene } from '../types.ts';
+import { failingLines } from './ground.ts';
 
 /** Spoken words per second for neural voices at their default rate. */
 export const WORDS_PER_SECOND: Record<Exclude<NarrationLang, 'none'>, number> = { en: 2.5, ar: 1.9 };
@@ -13,7 +14,7 @@ export const CARD_SECONDS: Record<CreativeMode, number> = { professional: 5.2, s
 /** Lead-in and tail kept around every scene so cuts can breathe. */
 export const SCENE_GAP_SECONDS = 1.4;
 
-const PRIORITY: Record<Scene['kind'], number> = { intro: 10, toggle: 6, theme: 5, tabs: 5, language: 4, tour: 3, gallery: 2, search: 2, custom: 1 };
+const PRIORITY: Record<Scene['kind'], number> = { intro: 10, journey: 9, listing: 8, feature: 7, detail: 6, toggle: 6, theme: 5, tabs: 5, language: 4, tour: 3, navigate: 3, gallery: 2, search: 2, custom: 1 };
 
 export const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 export const lineSeconds = (text: string, lang: Exclude<NarrationLang, 'none'>) => countWords(text) / WORDS_PER_SECOND[lang] + 0.4;
@@ -66,6 +67,31 @@ const listAr = (items: string[]) => (items.length <= 1 ? items[0] ?? '' : items.
 const noDot = (s: string) => s.replace(/[.!?]+$/, '');
 const LANG_AR = { English: 'الإنجليزية', العربية: 'العربية', Arabic: 'العربية' };
 const LANG_EN = { English: 'English', العربية: 'Arabic', Arabic: 'Arabic' };
+/** Scenes planned from the website map: they carry the page's own sentence as a narration placeholder. */
+const JOURNEY_KINDS = new Set<Scene['kind']>(['journey', 'listing', 'detail', 'feature', 'navigate', 'search']);
+
+/** The plan's placeholder line for a journey scene, when it is short enough and grounded in both languages. */
+function plannedLine(scene: Scene, brief: CreativeBrief): ScriptScene['narration'] | undefined {
+  const { en, ar } = scene.narration ?? { en: '', ar: '' };
+  if (!en || !ar) return undefined;
+  if (countWords(en) > 28 || countWords(ar) > 22) return undefined;
+  if (failingLines([en], brief, 'en').length || failingLines([ar], brief, 'ar').length) return undefined;
+  return { en, ar };
+}
+
+/** Built-in line for a journey scene whose placeholder cannot be spoken as it stands: screen action only, no claims. */
+function journeyLine(scene: Scene, mode: CreativeMode): ScriptScene['narration'] {
+  const title = noDot(scene.title);
+  const byKind: Partial<Record<Scene['kind'], [string, string]>> = {
+    listing: ['Scroll through the listing and open any item.', 'مرّر عبر القائمة وافتح أي عنصر.'],
+    detail: ['The item\u2019s own page opens.', 'تُفتح صفحة العنصر نفسها.'],
+    journey: ['The site moves on to the next step of the journey.', 'ينتقل الموقع إلى الخطوة التالية من الرحلة.'],
+    navigate: ['The site moves on to the next step.', 'ينتقل الموقع إلى الخطوة التالية.'],
+  };
+  const pair = byKind[scene.kind] ?? ['Watch the page respond.', 'شاهد الصفحة تستجيب.'];
+  const opener = mode === 'viral' ? 'This is the part worth seeing.' : mode === 'story' ? 'The story moves a step further.' : '';
+  return { en: `${title}. ${opener ? `${opener} ` : ''}${pair[0]}`, ar: `${title}. ${pair[1]}` };
+}
 const langOf = (scene: Scene) => (scene.kind === 'language' ? (scene.title.includes('العربية') ? 'العربية' : 'English') : '');
 const audience = (b: CreativeBrief) => b.audience.trim();
 
@@ -79,6 +105,7 @@ function writeScene(scene: Scene, mode: CreativeMode, ctx: Ctx): ScriptScene['na
   const a = labels[0] ?? '';
   const c = labels[1] ?? labels[0] ?? '';
   const withAudience = audience(b) ? `, built for ${audience(b)}` : '';
+  if (JOURNEY_KINDS.has(scene.kind)) return plannedLine(scene, b) ?? journeyLine(scene, mode);
 
   if (mode === 'viral') {
     switch (scene.kind) {
@@ -189,7 +216,7 @@ export function writeRulesScript(brief: CreativeBrief, plan: Plan, options: Crea
   const scriptScenes: ScriptScene[] = scenes.map((scene, i) => {
     const ctx = ctxFor(scene);
     const narration = i === 0 ? hooks[selectedHook].narration : writeScene(scene, options.mode, ctx);
-    return { id: scene.id, visual: scene.steps.map((s) => (s.action === 'click' ? `Click "${s.label}"` : s.action === 'scroll' ? `Scroll ${s.to === 'bottom' ? 'down' : s.to === 'top' ? 'up' : 'to the section'}` : s.action === 'wait' ? `Hold ${(s.ms / 1000).toFixed(1)}s` : s.action === 'press' ? `Press ${s.key}` : `Type "${s.text}"`)).join(' → '), narration, onScreenText: kicker(scene, options.mode, ctx), opening: i === 0 };
+    return { id: scene.id, visual: scene.steps.map((s) => (s.action === 'click' ? `Click "${s.label}"` : s.action === 'scroll' ? `Scroll ${s.to === 'bottom' ? 'down' : s.to === 'top' ? 'up' : 'to the section'}` : s.action === 'wait' ? `Hold ${(s.ms / 1000).toFixed(1)}s` : s.action === 'press' ? `Press ${s.key}` : s.action === 'type' || s.action === 'search' ? `Type "${s.text}"` : s.action === 'navigate' ? `Open ${s.url.replace(/^https?:\/\/[^/]+/, '').slice(0, 40) || '/'}` : s.action === 'hover' ? `Hover "${s.label}"` : '')).join(' → '), narration, onScreenText: kicker(scene, options.mode, ctx), opening: i === 0 };
   });
   const lang = brief.language;
   const script: Script = {

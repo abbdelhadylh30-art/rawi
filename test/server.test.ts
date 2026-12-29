@@ -305,3 +305,110 @@ test('proxy allowlist entries accept exact addresses and IPv4 CIDR ranges', asyn
     assert.equal((await whoami(at, { 'x-forwarded-for': '203.0.114.200', 'x-vercel-forwarded-for': '192.0.2.50' })).proxy, 'untrusted');
   } finally { await stop(); }
 });
+
+test('a claim from inside a configured proxy range is charged to the claimed address while the hop stays capped', async () => {
+  const { at, stop } = await startApp({ maxJobsPerHour: 2, proxyCidrs: ['79.127.178.0/24'] });
+  try {
+    const statuses = [];
+    // Three different visitors through the proxy range: each gets its own budget (limit 2), the hop's ceiling is 2 × 20.
+    for (const claimed of ['192.0.2.61', '192.0.2.62', '192.0.2.63', '192.0.2.64', '192.0.2.61']) statuses.push((await postWith(at, { 'x-forwarded-for': '79.127.178.81', 'x-vercel-forwarded-for': claimed })).status);
+    assert.deepEqual(statuses, [201, 201, 201, 201, 201], 'each claimed address pays its own budget');
+    assert.equal((await postWith(at, { 'x-forwarded-for': '79.127.178.81', 'x-vercel-forwarded-for': '192.0.2.61' })).status, 429, 'the first claimed address is out of budget');
+    const via = await whoami(at, { 'x-forwarded-for': '79.127.178.82', 'x-vercel-forwarded-for': '192.0.2.70' });
+    assert.deepEqual([via.proxy, via.via, via.client], ['trusted', 'range', '192.0.2.70']);
+    const outside = await whoami(at, { 'x-forwarded-for': '203.0.113.90', 'x-vercel-forwarded-for': '192.0.2.70' });
+    assert.equal(outside.proxy, 'untrusted', 'a hop outside the range is just a client');
+    // The hop's own ceiling (2 × 20 = 40) applies even with rotating claims: 5 charges so far, 35 more fit, then refusal.
+    const hopOnly: number[] = [];
+    for (let i = 100; i < 136; i++) hopOnly.push((await postWith(at, { 'x-forwarded-for': '79.127.178.81', 'x-vercel-forwarded-for': `192.0.2.${i}` })).status);
+    assert.equal(hopOnly.filter((s) => s === 201).length, 35, 'the hop pays its capped ceiling');
+    assert.equal(hopOnly[35], 429, 'and is refused once the ceiling is spent, whatever is claimed');
+  } finally { await stop(); }
+});
+
+/* ---------- collaborative flow: direct from the map, approval gates ---------- */
+
+/** A minimal, valid map of a two-page site, built without a browser. */
+function fakeAnalysis(entryUrl: string): import('../src/intelligence/types.ts').WebsiteAnalysis {
+  const now = new Date().toISOString();
+  const page = (id: string, path: string, type: string, controls: import('../src/intelligence/types.ts').Control[] = []): import('../src/intelligence/types.ts').PageStructure => ({
+    id, url: entryUrl + path, finalUrl: entryUrl + path, depth: path === '/' ? 0 : 1, status: 'ok', title: `Page ${id}`, description: `Description of page ${id}.`, lang: 'en', wordCount: 120, scrollHeight: 1800,
+    type: type as never, typeConfidence: 0.9, authRequired: false, contentHash: 'abcdef0123456789', loadMs: 10, headings: [{ level: 'H1', text: `Heading ${id}` }], sections: [{ heading: `Section ${id}`, text: `Text of section ${id}.`, y: 0 }],
+    nav: [{ label: 'Properties', href: entryUrl + '/properties' }], footerLinks: [], ctas: [], forms: [], controls, cards: [], links: [], externalLinkCount: 0, imageCount: 1, framework: 'static', hasMobileMenu: false,
+  });
+  const search: import('../src/intelligence/types.ts').Control = { id: 'p2-c1', kind: 'search', label: 'Search', tag: 'input', role: '', selector: '#q', ariaLabel: 'Search', groupSize: 1, groupSize2: 0, pressed: null, inNav: false, y: 0, safe: true } as never;
+  const p1 = page('p1', '/', 'home');
+  const p2 = page('p2', '/properties', 'listing', [search]);
+  return {
+    version: 1, id: 'wa-test', siteName: 'Fixture', hostname: new URL(entryUrl).hostname, entryUrl, createdAt: now, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), contentHash: 'x',
+    purpose: { text: 'A fixture site for properties.', evidenceIds: ['p1:h:Heading p1'], confidence: 0.85 }, audience: { text: 'Buyers.', evidenceIds: [], confidence: 0.5 }, productCategory: 'real-estate', frameworks: ['static'],
+    pages: [p1, p2], segments: [{ id: 's1', title: 'Brand and homepage', purpose: 'Home', pageIds: ['p1'], featureIds: [], interactionIds: [], screenshotIds: [], evidenceIds: ['p1:h:Heading p1'], confidence: 0.9, accessible: true, creativeValue: 'high', demoComplexity: 'simple', estimatedDemoSeconds: 10, selected: true }, { id: 's2', title: 'Properties', purpose: 'Listing', pageIds: ['p2'], featureIds: ['f1'], interactionIds: ['p2-c1'], screenshotIds: [], evidenceIds: ['p2:h:Heading p2'], confidence: 0.9, accessible: true, creativeValue: 'high', demoComplexity: 'moderate', estimatedDemoSeconds: 12, selected: true }],
+    features: [{ id: 'f1', title: 'Search', description: 'Search', pageIds: ['p2'], controlIds: ['p2-c1'], evidenceIds: ['p2:c:Search'], demonstrable: true, demonstration: 'Type a query.', audienceValue: 'high', risk: 'careful', confidence: 0.8 }],
+    workflows: [], evidence: [{ id: 'p1:h:Heading p1', pageId: 'p1', kind: 'heading', text: 'Heading p1' }, { id: 'p2:h:Heading p2', pageId: 'p2', kind: 'heading', text: 'Heading p2' }, { id: 'p2:c:Search', pageId: 'p2', kind: 'control', text: 'search “Search”' }],
+    recommendations: { segmentIds: ['s2', 's1'], reason: 'x', confidence: 0.7 }, inaccessible: [], uncertainties: [], limits: { maxPages: 12, maxDepth: 2, timeBudgetMs: 150_000, robotsRespected: true }, stats: { pagesFound: 2, pagesVisited: 2, llmRefined: false, durationMs: 5 }, warnings: [],
+  };
+}
+
+test('an analysed job can be directed from a selection, approval is blocked by unsupported claims, and a failed check blocks export', async () => {
+  const owner = 'flow-owner-00000000000000000';
+  const base = 'https://rawi-flow-test.invalid';
+  const { createHash } = await import('node:crypto');
+  const job = app.store.create({ url: base, devices: ['desktop'], maxPages: 1, allowPrivate: false, mode: 'directed', narration: 'en', director: 'rules', creative: { mode: 'professional', duration: 45, platform: 'web', captionStyle: 'subtitle' } } as never, createHash('sha256').update(owner).digest('hex'));
+  app.store.update(job.id, { status: 'analyzed', stage: 'analyzed', message: 'Map ready', analysis: fakeAnalysis(base) });
+  // The history list does not carry the whole map around; a summary does.
+  const listed = await (await call('/api/jobs', { owner })).json();
+  const mine = listed.jobs.find((j: { id: string }) => j.id === job.id);
+  assert.equal(mine.analysis, undefined);
+  assert.equal(mine.analysisSummary.segments, 2);
+  assert.equal(mine.status, 'analyzed');
+  // Directing with an empty selection is refused before anything runs.
+  const directed = await call(`/api/jobs/${job.id}/direct`, { method: 'POST', owner, body: JSON.stringify({ segmentIds: ['s2'], featureIds: ['f1'], notes: 'lead with the search' }) });
+  assert.equal(directed.status, 200);
+  assert.equal((await directed.json()).job.status, 'queued');
+  let planned;
+  try { planned = await waitFor(job.id, owner, ['planned'], 12_000); }
+  catch (err) { const j = app.store.get(job.id)!; console.error('job state:', j.status, j.stage, j.message, j.error); throw err; }
+  assert.ok(planned.plan && planned.plan.scenes.length >= 2, 'the fallback (rules + map) plan is used without a model');
+  assert.equal(planned.plan.generator, 'rules');
+  assert.deepEqual(planned.selection.segmentIds, ['s2']);
+  assert.equal(planned.review.source, 'none', 'no model configured → no AI review score');
+  assert.deepEqual(planned.review.blockers, [], 'a grounded script has no blockers');
+  assert.ok(planned.script?.scenes.length >= 2);
+  // Inject an unsupported claim into the script and approve: refused with 409 until overridden.
+  const edited = JSON.parse(JSON.stringify(planned.script));
+  edited.scenes[0].narration.en = 'Trusted by 50,000 clients worldwide.';
+  const blocked = await call(`/api/jobs/${job.id}/approve`, { method: 'POST', owner, body: JSON.stringify({ sceneIds: planned.plan.scenes.map((s: { id: string }) => s.id), script: edited }) });
+  assert.equal(blocked.status, 409);
+  assert.match((await blocked.json()).blockers.join(' '), /50,000" is not on the page/);
+  const overridden = await call(`/api/jobs/${job.id}/approve`, { method: 'POST', owner, body: JSON.stringify({ sceneIds: planned.plan.scenes.map((s: { id: string }) => s.id), script: edited, override: true }) });
+  assert.equal(overridden.status, 200, 'an explicit override records the decision and proceeds');
+  assert.equal((await overridden.json()).job.review.overridden, true);
+  const auditLines = readFileSync(join(dataDir, 'audit.jsonl'), 'utf8').split('\n').filter((l) => l.includes(job.id));
+  assert.ok(auditLines.some((l) => l.includes('approval.overridden')), 'the override is audited');
+});
+
+test('export links are refused while a blocking technical check fails, until the user overrides', async () => {
+  const owner = 'export-owner-00000000000000';
+  const base = 'https://rawi-export-test.invalid';
+  const { job } = await (await json('/api/jobs', { url: base, mode: 'scroll' }, owner)).json();
+  await waitFor(job.id, owner, ['failed']);
+  const rel = 'desktop/walkthrough.mp4';
+  mkdirSync(join(dataDir, 'runs', job.id, 'desktop'), { recursive: true });
+  writeFileSync(join(dataDir, 'runs', job.id, rel), 'mp4-bytes');
+  const evaluation = { version: 1, dimensions: [], score: null, technicalOnly: true, measurements: {} as never, checks: [{ id: 'target', label: 'Target length', passed: false, detail: '34.1s for a 30s target', blocking: true }, { id: 'loudness', label: 'Loudness', passed: false, detail: 'quiet', blocking: false }], evaluatedAt: new Date().toISOString() };
+  const manifest = { version: 1, id: job.id, url: base, finalUrl: base, title: 't', description: '', siteName: 's', accent: '#000000', startedAt: '', finishedAt: '', durationMs: 1, maxPages: 1, pages: [], devices: { desktop: { name: 'desktop', label: 'Desktop', status: 'done', width: 1, height: 1, files: {}, chapters: [], pages: [], evaluation } }, warnings: [], quality: [], mode: 'scroll', narration: 'none' } as never;
+  app.store.update(job.id, { status: 'completed', stage: 'done', message: 'Done', progress: 1, manifest: manifest as never, error: undefined });
+  const { releaseOf } = await import('../src/capture.ts');
+  const m = app.store.get(job.id)!.manifest!;
+  m.release = releaseOf(m);
+  assert.equal(m.release.approved, false, 'a failed blocking check means the export is not approved');
+  assert.deepEqual(m.release.blockers, ['Desktop: Target length: 34.1s for a 30s target'], 'warnings (loudness) do not block');
+  const refused = await json(`/api/jobs/${job.id}/download-links`, { paths: [rel] }, owner);
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /Export blocked: Desktop: Target length/);
+  const allowed = await json(`/api/jobs/${job.id}/download-links`, { paths: [rel], override: true }, owner);
+  assert.equal(allowed.status, 200, 'an explicit override signs the link');
+  assert.equal(app.store.get(job.id)!.manifest!.release!.overridden, true);
+  const auditLines = readFileSync(join(dataDir, 'audit.jsonl'), 'utf8').split('\n').filter((l) => l.includes(job.id));
+  assert.ok(auditLines.some((l) => l.includes('release.overridden')));
+});

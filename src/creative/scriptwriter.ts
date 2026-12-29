@@ -12,7 +12,8 @@ import type { CreativeBrief, CreativeMode, CreativeOptions, Hook, NarrationLang,
 import { buildBrief, type PageEvidence } from './brief.ts';
 import { failingLines } from './ground.ts';
 import { chatJson, llmConfig, type LlmConfig } from './llm.ts';
-import { applyHook, estimateDuration, fitToDuration, selectScenes, writeRulesScript } from './rules.ts';
+import { applyHook, CARD_SECONDS, countWords, estimateDuration, fitToDuration, SCENE_GAP_SECONDS, selectScenes, WORDS_PER_SECOND, writeRulesScript } from './rules.ts';
+import { durationTolerance, wordsFor } from '../timeline.ts';
 
 export interface ScriptInput {
   evidence: PageEvidence;
@@ -64,8 +65,17 @@ export function systemPrompt(options: CreativeOptions, language: Exclude<Narrati
   ].filter(Boolean).join('\n');
 }
 
-export function userPrompt(brief: CreativeBrief, scenes: Array<{ id: string; kind: string; title: string; steps: string[] }>): string {
-  return [`Brief (the only facts you may use):\n${JSON.stringify(brief, null, 1)}`, `Scene plan (id, kind, title, what happens):\n${JSON.stringify(scenes, null, 1)}`].join('\n\n');
+/** How long the spoken lines must run so the video reaches its target: the cards and the scene gaps are fixed costs. */
+export function spokenLengthGuidance(options: CreativeOptions, sceneCount: number, language: Exclude<NarrationLang, 'none'>): string {
+  const speechSec = Math.max(3, options.duration - CARD_SECONDS[options.mode] - SCENE_GAP_SECONDS * sceneCount);
+  const perSceneSec = speechSec / Math.max(1, sceneCount);
+  const words = Math.min(28, wordsFor(perSceneSec, language));
+  const name = language === 'ar' ? 'Arabic' : 'English';
+  return `Spoken length: the video must run about ${options.duration} seconds and ${sceneCount} scene line${sceneCount === 1 ? '' : 's'} share about ${Math.round(speechSec)} seconds of speech, so write each scene line at about ${words} words in ${name} (at least ${Math.max(5, Math.round(words * 0.7))}) unless the brief has too little to say. The hooks are the opening line of the first scene and run about ${wordsFor(Math.min(perSceneSec, 8), language)} words or fewer.`;
+}
+
+export function userPrompt(brief: CreativeBrief, scenes: Array<{ id: string; kind: string; title: string; steps: string[] }>, lengthGuidance = ''): string {
+  return [`Brief (the only facts you may use):\n${JSON.stringify(brief, null, 1)}`, `Scene plan (id, kind, title, what happens):\n${JSON.stringify(scenes, null, 1)}`, lengthGuidance].filter(Boolean).join('\n\n');
 }
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -118,13 +128,14 @@ export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: 
   if (!llm && !deps.complete) return rules;
 
   const planScenes = scenes.map((s) => ({ id: s.id, kind: s.kind, title: s.title, steps: s.steps.map((st) => (st.action === 'click' ? `Click "${st.label}"` : st.action === 'scroll' ? 'Scroll' : st.action === 'wait' ? 'Hold' : st.action)) }));
+  const guidance = spokenLengthGuidance(options, scenes.length, language);
   const allowNumbers = [String(options.duration)];
   let model: ModelScript;
   try {
     model = deps.complete
-      ? normaliseModelScript(await deps.complete({ system: systemPrompt(options, language), user: userPrompt(brief, planScenes) }))
+      ? normaliseModelScript(await deps.complete({ system: systemPrompt(options, language), user: userPrompt(brief, planScenes, guidance) }))
       : await (async () => {
-          const result = await chatJson<unknown>(llm as LlmConfig, { system: systemPrompt(options, language), user: userPrompt(brief, planScenes), temperature: 0.75 });
+          const result = await chatJson<unknown>(llm as LlmConfig, { system: systemPrompt(options, language), user: userPrompt(brief, planScenes, guidance), temperature: 0.75 });
           usageOfModel = { model: result.model, promptTokens: result.usage?.promptTokens, completionTokens: result.usage?.completionTokens };
           return normaliseModelScript(result.data);
         })();
@@ -185,7 +196,46 @@ export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: 
   };
   const usedModelLines = mergedScenes.filter((s, i) => byId.has(s.id) && s.narration !== rules.scenes[i]?.narration).length;
   if (!usedModelLines && !firstHookReplaced) merged.generator = 'rules';
-  return fitToDuration({ ...merged, estimatedDurationSec: estimateDuration(merged.scenes, plan, options.mode, language) }, plan, language);
+  const fitted = fitToDuration({ ...merged, estimatedDurationSec: estimateDuration(merged.scenes, plan, options.mode, language) }, plan, language);
+  // A script that would leave the video short of its target gets one measured rewrite: the writer is told how long
+  // each line actually runs and what it needs, and only longer, grounded lines are taken.
+  if (fitted.estimatedDurationSec >= options.duration - durationTolerance(options.duration)) return fitted;
+  const lengthened = await lengthenScenes(fitted, plan, planScenes, brief, guidance, options, language, llm, deps);
+  return lengthened ?? fitted;
+}
+
+/** One rewrite pass for a script that is too short for its target; undefined when nothing usable came back. */
+async function lengthenScenes(script: Script, plan: Plan, planScenes: Array<{ id: string; kind: string; title: string; steps: string[] }>, brief: CreativeBrief, guidance: string, options: CreativeOptions, language: Exclude<NarrationLang, 'none'>, llm: LlmConfig | null, deps: ScriptDeps): Promise<Script | undefined> {
+  if (!llm && !deps.complete) return undefined;
+  const spoken = (text: string) => Math.round((countWords(text) / WORDS_PER_SECOND[language]) * 10) / 10;
+  const current = script.scenes.map((s) => ({ id: s.id, onScreen: s.onScreenText, words: countWords(s.narration[language]), spokenSeconds: spoken(s.narration[language]), neededSeconds: Math.round(((options.duration - CARD_SECONDS[options.mode] - SCENE_GAP_SECONDS * script.scenes.length) / script.scenes.length) * 10) / 10 }));
+  const req = {
+    system: `${systemPrompt(options, language)}\nThis script is too short: it runs about ${script.estimatedDurationSec}s for a ${options.duration}s target. Rewrite ONLY the scene lines so that each runs about its needed seconds (use facts from the brief: what the viewer sees on that page and what they can do there). Keep every scene id. Reply with {"scenes":[{"id":string,"visual":string,"en":string,"ar":string,"onScreenText":string}]} only.`,
+    user: `${userPrompt(brief, planScenes, guidance)}\n\nCurrent lines and how long they run: ${JSON.stringify(current)}`,
+  };
+  let raw: unknown;
+  try {
+    raw = deps.complete ? await deps.complete(req) : (await chatJson<unknown>(llm as LlmConfig, { ...req, temperature: 0.6 })).data;
+  } catch (err) {
+    return { ...script, warnings: [...script.warnings, `The script runs short of the ${options.duration}s target; the lengthening pass could not reach the model (${err instanceof Error ? err.message : String(err)}).`] };
+  }
+  const model = normaliseModelScript(raw);
+  const byId = new Map(model.scenes.map((s) => [s.id, s]));
+  const allowNumbers = [String(options.duration)];
+  let changed = false;
+  const notes: string[] = [];
+  const scenes = script.scenes.map((rule) => {
+    const candidate = byId.get(rule.id);
+    if (!candidate) return rule;
+    const verdict = lineIsUsable(candidate, brief, MAX_WORDS, allowNumbers);
+    const longer = countWords(candidate.en) > countWords(rule.narration.en) && countWords(candidate.ar) > countWords(rule.narration.ar);
+    if (!longer || !verdict.ok) { notes.push(`Scene "${rule.id}": the lengthened line ${longer ? verdict.reasons.join('; ') : 'was not longer'}; the shorter line was kept.`); return rule; }
+    changed = true;
+    return { ...rule, visual: candidate.visual || rule.visual, narration: { en: candidate.en, ar: candidate.ar }, onScreenText: candidate.onScreenText || rule.onScreenText };
+  });
+  if (notes.length) Object.assign(script, { warnings: [...script.warnings, ...notes] });
+  if (!changed) return { ...script, warnings: [...script.warnings, `The script runs about ${script.estimatedDurationSec}s for a ${options.duration}s target; the writer could not make it longer from what the page says. Holds are lengthened instead.`] };
+  return fitToDuration({ ...script, scenes, estimatedDurationSec: estimateDuration(scenes, plan, options.mode, language) }, plan, language);
 }
 
 /** Produces a fresh set of three hooks for an existing script, grounded the same way. */

@@ -1,3 +1,5 @@
+import type { Selection, WebsiteAnalysis } from './intelligence/types.ts';
+
 export type DeviceName = 'desktop' | 'mobile';
 
 export interface DeviceProfile {
@@ -15,7 +17,7 @@ export interface DeviceProfile {
   scrollSpeed: number;
 }
 
-export type Direction = 'scroll' | 'directed';
+export type Direction = 'scroll' | 'directed' | 'analyze';
 export type NarrationLang = 'none' | 'en' | 'ar';
 
 export interface CaptureInput {
@@ -23,8 +25,13 @@ export interface CaptureInput {
   devices: DeviceName[];
   maxPages: number;
   allowPrivate: boolean;
-  /** `scroll`: film each page top to bottom. `directed`: plan interactive scenes first. */
+  /** `scroll`: film each page top to bottom. `directed`: plan interactive scenes first.
+   *  `analyze`: explore and understand the site, then stop at the intelligence map for the user. */
   mode: Direction;
+  /** Who plans the scenes: a language model (validated, with the rule director as fallback) or the built-in rules. */
+  director?: 'ai' | 'rules';
+  /** Re-explore even if a fresh map of this site exists. */
+  refreshAnalysis?: boolean;
   /** Narration language; `none` produces a silent video. */
   narration: NarrationLang;
   /** Voice name passed to the TTS provider. Defaults per language. */
@@ -131,7 +138,28 @@ export type Step =
   | { action: 'scroll'; to: 'top' | 'bottom' | number; ms?: number }
   | { action: 'click'; target: Target; label: string }
   | { action: 'type'; target: Target; text: string; label: string }
-  | { action: 'press'; key: string; label: string };
+  | { action: 'press'; key: string; label: string }
+  /** Opens another page of the same site; the address must be one the explorer discovered. */
+  | { action: 'navigate'; url: string; ms?: number }
+  /** Types a query into a search box and presses Enter. */
+  | { action: 'search'; target: Target; text: string; label: string }
+  | { action: 'hover'; target: Target; label: string; ms?: number };
+
+/** Why the director included a scene, so the user can judge the recommendation. */
+export interface SceneRationale {
+  /** Why this scene is included. */
+  why: string;
+  /** What the viewer learns. */
+  viewerLearns: string;
+  /** What happens visually. */
+  visual: string;
+  /** Why it belongs at this point. */
+  placement: string;
+  /** Director's ranking, 5 = indispensable. Lower ranks are dropped first when time is short. */
+  priority: number;
+}
+
+export type SceneKind = 'intro' | 'language' | 'theme' | 'toggle' | 'tour' | 'tabs' | 'gallery' | 'search' | 'custom' | 'journey' | 'feature' | 'listing' | 'detail' | 'navigate';
 
 export interface Scene {
   id: string;
@@ -143,7 +171,8 @@ export interface Scene {
   steps: Step[];
   /** Milliseconds to hold after the last step so the result can be seen. */
   holdMs: number;
-  kind: 'intro' | 'language' | 'theme' | 'toggle' | 'tour' | 'tabs' | 'gallery' | 'search' | 'custom';
+  kind: SceneKind;
+  rationale?: SceneRationale;
 }
 
 export interface Plan {
@@ -153,6 +182,12 @@ export interface Plan {
   notes: string[];
   /** Interactive elements that were found but deliberately not used. */
   skipped: Array<{ label: string; reason: string }>;
+  /** `ai` when a language model chose and sequenced the scenes (always after validation), `rules` for the built-in director. */
+  generator?: 'rules' | 'ai';
+  /** Only for AI plans: which analysis segments and features the plan draws on. */
+  sources?: { segmentIds: string[]; featureIds: string[]; workflowIds: string[] };
+  /** Scenes or steps the validator removed from a model's proposal. */
+  removed?: Array<{ sceneId: string; reason: string }>;
 }
 
 export interface SceneRecord {
@@ -337,7 +372,8 @@ export interface Evaluation {
     sceneCount: number;
     narrationScenes: number;
   };
-  checks: Array<{ id: string; label: string; passed: boolean; detail: string }>;
+  /** `blocking` checks gate approval of the export; the rest are warnings. */
+  checks: Array<{ id: string; label: string; passed: boolean; detail: string; blocking: boolean }>;
   evaluatedAt: string;
 }
 
@@ -372,9 +408,32 @@ export interface RunManifest {
   evaluation?: Evaluation;
   /** Cost and duration accounting for observability. */
   metrics?: JobMetrics;
+  /** How the storyboard was sized to the target length. */
+  timeline?: { targetSec: number; projectedSec: number; withinTolerance: boolean; droppedSceneIds: string[]; fillSec: Record<string, number> };
+  /** Whether the finished cut passed every blocking check. Failed blocking checks block approval (download) until overridden. */
+  release?: { approved: boolean; blockers: string[]; overridden?: boolean };
 }
 
-export type JobStatus = 'queued' | 'running' | 'planned' | 'completed' | 'failed' | 'cancelled';
+export type JobStatus = 'queued' | 'running' | 'planned' | 'analyzed' | 'completed' | 'failed' | 'cancelled';
+
+/** A model's or a person's review of the script or the finished video, kept separate from the measured checks. */
+export interface Review {
+  /** `model` (an AI review), `human` (a person's rating) or `none` (nothing has reviewed yet; blockers may still exist). Never mixed. */
+  source: 'model' | 'human' | 'none';
+  label: string;
+  /** Weighted score out of 100 over the judged dimensions, or null while some are missing. */
+  score: number | null;
+  scores: Partial<Record<QualityDimension['key'], number>>;
+  notes: Partial<Record<QualityDimension['key'], string>>;
+  /** Measured or grounding failures that stop approval until the user explicitly overrides them. */
+  blockers: string[];
+  /** True when an AI review exists: scores are the model's opinion of the writing, not measured engagement. */
+  disclaimer?: string;
+  model?: string;
+  reviewedAt: string;
+  /** Set when the user approved despite the blockers. */
+  overridden?: boolean;
+}
 
 export interface Job {
   id: string;
@@ -386,9 +445,17 @@ export interface Job {
   createdAt: string;
   updatedAt: string;
   error?: string;
+  /** The website intelligence map the plan was built from. */
+  analysis?: WebsiteAnalysis;
+  /** What the user asked to focus on. */
+  selection?: Selection;
   plan?: Plan;
   /** Evidence-based script shown for review before recording. */
   script?: Script;
+  /** The model review of the script (stage `planned`); its score is an opinion of the writing, not measured engagement. */
+  review?: Review;
+  /** Queued re-planning with a new selection (served by the runner's queue). */
+  pendingDirect?: { selection: Selection; creative?: Partial<CreativeOptions> };
   manifest?: RunManifest;
   /** Set when the job is queued for re-editing instead of recording. */
   rerender?: { narration: NarrationLang; voice?: string; script?: Script };

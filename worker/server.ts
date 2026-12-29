@@ -28,6 +28,8 @@
  *   RAWI_PROXY_KEY            shared secret the front proxy sends as `x-rawi-proxy`; only then is
  *                             `x-vercel-forwarded-for` trusted (optional; without it the edge address pays)
  *   RAWI_TRUSTED_PROXY_IPS    comma-separated front-proxy addresses whose claim is trusted (optional)
+ *   RAWI_PROXY_CIDRS          comma-separated proxy ranges (IPv4 CIDR): claims are charged to the claimed address
+ *                             and the hop's budget is capped at 20× the limit (optional)
  *   PORT                     listen port (Railway sets this)
  */
 import { mkdirSync } from 'node:fs';
@@ -53,6 +55,7 @@ const app = createApp({
   jobTimeoutMs: Math.round(num('RAWI_JOB_TIMEOUT_MIN', 20) * 60_000),
   proxyKey: process.env.RAWI_PROXY_KEY,
   trustedProxyIps: list('RAWI_TRUSTED_PROXY_IPS'),
+  proxyCidrs: list('RAWI_PROXY_CIDRS'),
 });
 
 const recovered = app.runner.recover();

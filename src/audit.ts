@@ -18,7 +18,11 @@ export type AuditEvent =
   | { event: 'media.signed'; jobId: string; paths: number; ttlSec: number }
   | { event: 'access.denied'; path: string; reason: 'no-token' | 'wrong-owner' | 'bad-signature' | 'expired' }
   | { event: 'rate.limited'; scope: 'ip' | 'owner' }
-  | { event: 'jobs.quarantined'; count: number };
+  | { event: 'jobs.quarantined'; count: number }
+  | { event: 'job.analyzed'; jobId: string; segments: number; reused?: boolean }
+  | { event: 'job.directed'; jobId: string; director: 'ai' | 'rules'; scenes: number; note: string }
+  | { event: 'approval.overridden'; jobId: string; blockers: number }
+  | { event: 'release.overridden'; jobId: string; blockers: number };
 
 /** Short, non-reversible prefixes so logs stay useful without holding secrets. */
 export const ownerFingerprint = (token: string) => createHash('sha256').update(token).digest('hex').slice(0, 8);
@@ -32,7 +36,7 @@ export class AuditLog {
     mkdirSync(dirname(this.file), { recursive: true });
   }
 
-  write(event: AuditEvent, ctx: { ownerToken?: string; ip?: string; hop?: string; proxy?: string } = {}): void {
+  write(event: AuditEvent, ctx: { ownerToken?: string; ip?: string; hop?: string; proxy?: string; claimed?: string; via?: string } = {}): void {
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       ...event,
@@ -40,6 +44,8 @@ export class AuditLog {
       ...(ctx.ip ? { ip: ipFingerprint(ctx.ip) } : {}),
       ...(ctx.hop ? { hop: ipFingerprint(ctx.hop) } : {}),
       ...(ctx.proxy ? { proxy: ctx.proxy } : {}),
+      ...(ctx.claimed ? { claimed: ipFingerprint(ctx.claimed) } : {}),
+      ...(ctx.via ? { via: ctx.via } : {}),
     });
     try {
       appendFileSync(this.file, line + '\n');

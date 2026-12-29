@@ -1,10 +1,18 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureSite, DEFAULT_CREATIVE, loadManifest, normalizeInput, readSite, rerender, writeScriptFor, UrlGuardError } from './capture.ts';
-import { applyJudgement, type JudgeScores } from './creative/evaluate.ts';
-import { refreshDuration, writeScriptFromBrief, regenerateHooks } from './creative/scriptwriter.ts';
+import { applyJudgement, judgeScript, releaseBlockersOf, type JudgeScores } from './creative/evaluate.ts';
+import { refreshDuration, writeScriptFromBrief, regenerateHooks, writeScript } from './creative/scriptwriter.ts';
+import { CARD_SECONDS } from './creative/rules.ts';
+import { failingLines } from './creative/ground.ts';
+import { llmConfig, type LlmConfig } from './creative/llm.ts';
+import { AnalysisStore, copyShotsInto, understandWebsite } from './intelligence/index.ts';
+import { ApprovalBlocked, defaultSelection, directFromMap, emptyReview, scriptBlockers } from './planning.ts';
+import type { Control, Selection, WebsiteAnalysis } from './intelligence/types.ts';
+import type { Candidate } from './director.ts';
+import { assertSafeUrl, normalizeUrl } from './guard.ts';
 import type { JobStore } from './store.ts';
-import type { CaptureInput, CreativeOptions, Job, NarrationLang, Plan, Script } from './types.ts';
+import type { CaptureInput, CreativeOptions, Job, NarrationLang, Plan, Review, Script } from './types.ts';
 
 const num2 = (n: number) => Math.round(n * 100) / 100;
 /** Deterministic, configured prices; unknown prices stay 0 so an estimate is never invented. */
@@ -75,10 +83,13 @@ export class JobRunner {
   }
 
   /** Approves a plan (optionally a subset of scenes and an edited script) and starts recording. */
-  approve(id: string, sceneIds?: string[], script?: Script): Job {
+  approve(id: string, sceneIds?: string[], script?: Script, override = false): Job {
     const job = this.store.get(id);
     if (!job) throw new Error('Unknown capture.');
     if (job.status !== 'planned') throw new Error('Only planned captures can be approved.');
+    const blockers = scriptBlockers(script ?? job.script, job.plan);
+    if (blockers.length && !override) throw new ApprovalBlocked(blockers);
+    if (override && blockers.length) job.review = { ...(job.review ?? emptyReview()), overridden: true };
     const all = job.plan?.scenes.map((s) => s.id) ?? [];
     const chosen = (sceneIds?.length ? sceneIds : all).filter((s) => all.includes(s));
     if (!chosen.length) throw new Error('Choose at least one scene to record.');
@@ -166,6 +177,78 @@ export class JobRunner {
     return updated;
   }
 
+  /** Explores and understands the site, then (unless the job stops at the map) plans scenes from the selection. */
+  private async understandAndDirect(id: string, job: Job, report: (e: { stage: string; message: string; progress: number }) => void, signal: AbortSignal): Promise<void> {
+    const entry = normalizeUrl(job.input.url);
+    const llm = llmConfig();
+    const pending = job.pendingDirect;
+    let browser: import('playwright').Browser | null = null;
+    try {
+      if (!job.analysis || job.input.refreshAnalysis) {
+        // The URL guard protects the browser; it belongs here, where the site is visited. Planning
+        // from an existing map fetches nothing, and recording re-asserts the guard itself.
+        await assertSafeUrl(entry, { allowPrivate: job.input.allowPrivate });
+        const { chromium } = await import('playwright');
+        browser = await chromium.launch();
+        report({ stage: 'explore', message: 'Exploring the website…', progress: 0.02 });
+        const { analysis, reused } = await understandWebsite(browser, entry, { dataDir: this.dataDir, refresh: job.input.refreshAnalysis, llm, onProgress: report, signal, allowPrivate: job.input.allowPrivate });
+        copyShotsInto(new AnalysisStore(this.dataDir), analysis, this.runDir(id));
+        job = this.store.update(id, { analysis, input: { ...job.input, refreshAnalysis: false } });
+      }
+      const analysis = job.analysis;
+      if (!analysis) throw new Error('The website could not be analysed.');
+      if (job.input.mode === 'analyze' && !pending) {
+        job = this.store.setStatus(id, 'analyzed', { stage: 'analyzed', message: `Map ready: ${analysis.segments.length} segment${analysis.segments.length === 1 ? '' : 's'}. Choose what to show.`, progress: 0.05 });
+        this.emit(job);
+        return;
+      }
+      report({ stage: 'direct', message: 'Directing scenes from the map…', progress: 0.3 });
+      const selection = pending?.selection ?? job.selection ?? defaultSelection(analysis);
+      const directed = await directFromMap(analysis, selection, { creative: pending?.creative ?? {}, narration: job.input.narration, director: job.input.director ?? 'ai', llm });
+      job = this.store.setStatus(id, 'planned', {
+        stage: 'planned', message: 'Plan ready for review', progress: 0.05, plan: directed.plan, script: directed.script, review: directed.review, selection, pendingDirect: undefined,
+        input: { ...job.input, creative: directed.creative },
+      });
+    } catch (err) {
+      signal.throwIfAborted();
+      const message = err instanceof UrlGuardError ? err.message : err instanceof Error ? err.message : String(err);
+      job = this.store.setStatus(id, 'failed', { stage: 'failed', message, error: message, pendingDirect: undefined });
+    } finally {
+      await browser?.close().catch(() => {});
+    }
+    this.emit(job);
+  }
+
+  /** Queues a re-plan from the intelligence map with the user's selection. */
+  direct(id: string, selection: Partial<Selection>, creative: Partial<CreativeOptions> = {}): Job {
+    const job = this.store.get(id);
+    if (!job?.analysis) throw new Error('Only analysed captures can be directed. Analyse the site first.');
+    if (!['analyzed', 'planned', 'failed'].includes(job.status)) throw new Error('This capture cannot be re-directed now.');
+    const clean = (ids: unknown) => (Array.isArray(ids) ? ids.map(String).filter((x) => /^[a-z]\d+(-[a-z0-9]+)?$/.test(x)) : []);
+    const chosen: Selection = {
+      segmentIds: clean(selection.segmentIds).filter((x) => job.analysis?.segments.some((s) => s.id === x)),
+      featureIds: clean(selection.featureIds).filter((x) => job.analysis?.features.some((f) => f.id === x)),
+      workflowIds: clean(selection.workflowIds).filter((x) => job.analysis?.workflows.some((w) => w.id === x)),
+      notes: typeof selection.notes === 'string' ? selection.notes.slice(0, 500) : undefined,
+      priorities: selection.priorities && typeof selection.priorities === 'object' ? Object.fromEntries(Object.entries(selection.priorities).filter(([k]) => /^s\d+$/.test(k)).map(([k, v]) => [k, String(v).slice(0, 120)])) : undefined,
+    };
+    const updated = this.store.setStatus(id, 'queued', { stage: 'queued', message: 'Planning scenes from your selection…', progress: 0, selection: chosen, pendingDirect: { selection: chosen, creative }, plan: undefined, script: undefined, review: undefined, manifest: undefined, error: undefined, input: { ...job.input, mode: job.input.mode === 'analyze' ? 'directed' : job.input.mode, ...(job.input.mode === 'analyze' ? { narration: job.input.narration === 'none' ? 'en' : job.input.narration } : {}) } });
+    this.emit(updated);
+    queueMicrotask(() => this.pump());
+    return updated;
+  }
+
+  /** Re-explores the site on request; a fresh map replaces the old one. */
+  reanalyze(id: string, refresh = true): Job {
+    const job = this.store.get(id);
+    if (!job) throw new Error('Unknown capture.');
+    if (!['analyzed', 'planned', 'failed', 'completed'].includes(job.status)) throw new Error('Wait for the current step to finish before exploring again.');
+    const updated = this.store.setStatus(id, 'queued', { stage: 'queued', message: refresh ? 'Exploring the website again…' : 'Checking the map is still fresh…', progress: 0, input: { ...job.input, refreshAnalysis: refresh }, plan: undefined, script: undefined, review: undefined, manifest: undefined, rerender: undefined, error: undefined, pendingDirect: job.selection ? { selection: job.selection } : undefined });
+    this.emit(updated);
+    queueMicrotask(() => this.pump());
+    return updated;
+  }
+
   private emit(job: Job): void {
     for (const listener of this.listeners.get(job.id) ?? []) listener(job);
   }
@@ -195,7 +278,9 @@ export class JobRunner {
     try {
       const rerenderOptions = job.rerender;
       const started = Date.now();
-      if (rerenderOptions) {
+      if (job.pendingDirect || (!job.plan && (job.input.mode === 'analyze' || job.input.director === 'ai'))) {
+        await this.understandAndDirect(id, job, report, controller.signal);
+      } else if (rerenderOptions) {
         const manifest = await rerender(loadManifest(this.runDir(id)), rerenderOptions, { outDir: this.runDir(id), onProgress: report, signal: controller.signal, rerender: rerenderOptions });
         manifest.metrics = { ...manifest.metrics, estimatedCostUsd: estimateCostUsd(manifest.metrics ?? {}, process.env) };
         job = this.store.setStatus(id, 'completed', { stage: 'done', message: 'Done', progress: 1, manifest, rerender: undefined });
@@ -216,7 +301,7 @@ export class JobRunner {
             await browser.close();
           }
         } else {
-          const manifest = await captureSite(job.input, { outDir: this.runDir(id), onProgress: report, plan: job.plan, script: job.script, signal: controller.signal });
+          const manifest = await captureSite(job.input, { outDir: this.runDir(id), onProgress: report, plan: job.plan, script: job.script, signal: controller.signal, analysis: job.analysis });
           manifest.metrics = { ...manifest.metrics, estimatedCostUsd: estimateCostUsd(manifest.metrics ?? {}, process.env) };
           console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'job.completed', jobId: id, seconds: Math.round((Date.now() - started) / 1000), costUsd: manifest.metrics?.estimatedCostUsd, narration: manifest.metrics?.narrationProvider }));
           job = this.store.setStatus(id, 'completed', { stage: 'done', message: 'Done', progress: 1, manifest });

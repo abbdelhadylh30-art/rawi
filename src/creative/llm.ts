@@ -80,5 +80,8 @@ export async function chatJson<T>(cfg: LlmConfig, req: ChatRequest): Promise<Cha
       clearTimeout(timer);
     }
   }
-  throw lastError ?? new Error('The language model call failed.');
+  // "fetch failed" alone says nothing about why; keep the connection error with it.
+  const cause = (lastError as { cause?: { code?: string; message?: string } } | null)?.cause;
+  const detail = cause?.code ?? cause?.message;
+  throw new Error(lastError ? `${lastError.message}${detail && !lastError.message.includes(detail) ? ` (${detail})` : ''}` : 'The language model call failed.');
 }

@@ -4,7 +4,7 @@
  * appear verbatim in the brief. Rule-written lines pass by construction; lines
  * from a language model are checked and replaced when they fail.
  */
-import type { CreativeBrief, NarrationLang } from '../types.ts';
+import type { CreativeBrief, NarrationLang, Plan, Script } from '../types.ts';
 import { evidenceText } from './brief.ts';
 
 /** Claims that need verbatim evidence; otherwise they are fabrication. */
@@ -53,6 +53,24 @@ export function groundLine(line: string, brief: CreativeBrief, lang: NarrationLa
     return { ok: false, reason: `claim "${claim}" is not on the page` };
   }
   return { ok: true };
+}
+
+/** Unsupported claims in a script as it stands: scene lines and the call to action that fail grounding. These stop approval. */
+export function scriptBlockers(script: Script | undefined, plan: Plan | undefined): string[] {
+  if (!script) return [];
+  const allowNumbers = [String(script.duration)];
+  const brief = script.brief;
+  const out: string[] = [];
+  const scenes = script.scenes.filter((s) => !plan || plan.scenes.some((p) => p.id === s.id));
+  for (const [i, s] of scenes.entries()) {
+    const en = failingLines([s.narration.en], brief, 'en', { allowNumbers });
+    const ar = failingLines([s.narration.ar], brief, 'ar', { allowNumbers });
+    if (en.length) out.push(`Scene ${i + 1} (“${s.onScreenText || s.id}”), English line: ${en[0].reason}.`);
+    if (ar.length) out.push(`Scene ${i + 1} (“${s.onScreenText || s.id}”), Arabic line: ${ar[0].reason}.`);
+  }
+  const cta = failingLines([script.cta.en], brief, 'en', { allowNumbers });
+  if (cta.length) out.push(`Call to action: ${cta[0].reason}.`);
+  return out;
 }
 
 /** Checks a set of lines and returns the indices that fail. */

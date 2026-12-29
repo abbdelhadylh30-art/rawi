@@ -12,6 +12,7 @@ import { JobStore } from './store.ts';
 import { llmConfigured } from './creative/llm.ts';
 import { AuditLog, ipFingerprint, ownerFingerprint } from './audit.ts';
 import { isPrivateAddress } from './guard.ts';
+import { ApprovalBlocked } from './planning.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -85,6 +86,8 @@ export interface AddressOptions {
   proxyKey?: string;
   /** Addresses of front proxies whose `x-vercel-forwarded-for` is honoured without a secret. */
   trustedProxyIps?: string[];
+  /** Front-proxy ranges (IPv4 CIDR) whose claims are charged to the claimed address while the hop's budget is capped. */
+  proxyCidrs?: string[];
 }
 
 /** True when `ip` is in `cidr` (`a.b.c.d` or `a.b.c.d/n`, IPv4 only) — for proxy egress pools. */
@@ -109,6 +112,8 @@ export interface ClientAddress {
   /** What a front proxy claimed on the caller's behalf, when present. */
   claimed?: string;
   proxy: 'none' | 'trusted' | 'untrusted';
+  /** How trust was established: a shared secret, an exact allowlist entry or a proxy range. */
+  via?: 'secret' | 'allowlist' | 'range';
 }
 
 /**
@@ -132,9 +137,14 @@ export function clientAddress(req: IncomingMessage, options: AddressOptions = {}
   const claimed = firstIp(headerStr(h['x-vercel-forwarded-for'])).trim();
   if (!claimed || !validIp(claimed)) return { client: hop, hop, proxy: 'none' };
   const sent = headerStr(h[PROXY_HEADER]);
-  const allowlisted = (options.trustedProxyIps ?? []).some((range) => range.includes('/') ? ipInRange(hop, range) : range.trim() === hop);
-  const trusted = (Boolean(options.proxyKey) && Boolean(sent) && secretMatches(sent, options.proxyKey as string)) || allowlisted;
-  return trusted ? { client: cleanIp(claimed), hop, claimed: cleanIp(claimed), proxy: 'trusted' } : { client: hop, hop, claimed: cleanIp(claimed), proxy: 'untrusted' };
+  const viaSecret = Boolean(options.proxyKey) && Boolean(sent) && secretMatches(sent, options.proxyKey as string);
+  if (viaSecret) return { client: cleanIp(claimed), hop, claimed: cleanIp(claimed), proxy: 'trusted', via: 'secret' };
+  const allowlisted = (options.trustedProxyIps ?? []).some((range) => (range.includes('/') ? ipInRange(hop, range) : range.trim() === hop));
+  if (allowlisted) return { client: cleanIp(claimed), hop, claimed: cleanIp(claimed), proxy: 'trusted', via: 'allowlist' };
+  // Inside a configured proxy range the claim is charged to the claimed address, and the hop's own
+  // budget (capped at the factor) still applies, so even a forged claim cannot exceed that ceiling.
+  if ((options.proxyCidrs ?? []).some((range) => ipInRange(hop, range))) return { client: cleanIp(claimed), hop, claimed: cleanIp(claimed), proxy: 'trusted', via: 'range' };
+  return { client: hop, hop, claimed: cleanIp(claimed), proxy: 'untrusted' };
 }
 
 /** Bucket keys for the submission budget: the resolved client, and (behind a trusted proxy) the proxy's own hop. */
@@ -201,6 +211,9 @@ export interface ServerOptions {
   proxyKey?: string;
   /** Front-proxy addresses whose `x-vercel-forwarded-for` claim is honoured without a secret. */
   trustedProxyIps?: string[];
+  /** Front-proxy ranges (IPv4 CIDR): claims from these hops are charged to the claimed address *and* the
+   *  hop's own budget is capped at PROXY_HOP_FACTOR × the limit, so a forged claim can never exceed that ceiling. */
+  proxyCidrs?: string[];
 }
 
 export function createApp(options: ServerOptions) {
@@ -209,7 +222,7 @@ export function createApp(options: ServerOptions) {
   const publicDir = join(PROJECT_ROOT, 'public');
   const jobCounts = new Map<string, { count: number; resetAt: number }>();
   const audit = new AuditLog(options.dataDir);
-  const addressOptions: AddressOptions = { trustForwardedFor: options.trustForwardedFor, proxyKey: options.proxyKey, trustedProxyIps: options.trustedProxyIps };
+  const addressOptions: AddressOptions = { trustForwardedFor: options.trustForwardedFor, proxyKey: options.proxyKey, trustedProxyIps: options.trustedProxyIps, proxyCidrs: options.proxyCidrs };
 
   // HMAC secret for short-lived download links, persisted per worker so links survive restarts.
   const secretDir = join(options.dataDir, '.secrets');
@@ -234,7 +247,7 @@ export function createApp(options: ServerOptions) {
     const addr = address ?? (req ? clientAddress(req, addressOptions) : undefined);
     audit.write(event, {
       ...(owner ? { ownerToken: owner } : {}),
-      ...(addr ? { ip: addr.client, ...(addr.hop !== addr.client ? { hop: addr.hop } : {}), ...(addr.proxy !== 'none' ? { proxy: addr.proxy } : {}) } : {}),
+      ...(addr ? { ip: addr.client, ...(addr.hop !== addr.client ? { hop: addr.hop } : {}), ...(addr.proxy !== 'none' ? { proxy: addr.proxy } : {}), ...(addr.proxy === 'untrusted' && addr.claimed ? { claimed: addr.claimed } : {}), ...(addr.via ? { via: addr.via } : {}) } : {}),
     });
   };
   const limitOf = () => options.maxJobsPerHour ?? 0;
@@ -337,7 +350,7 @@ export function createApp(options: ServerOptions) {
           sendJson(res, 201, { job: ownJob(job), ...(issued ? { owner } : {}) });
           return;
         }
-        const events = /^\/api\/jobs\/([A-Za-z0-9-]+)(\/events|\/approve|\/render|\/script|\/cancel|\/evaluation|\/retry|\/download-links|\/media\/.+)?$/.exec(path);
+        const events = /^\/api\/jobs\/([A-Za-z0-9-]+)(\/events|\/approve|\/render|\/script|\/cancel|\/evaluation|\/retry|\/download-links|\/direct|\/analyze|\/media\/.+)?$/.exec(path);
         if (events) {
           // A signed, time-boxed link is itself the authorisation for a download; everything
           // else requires the owner token.
@@ -372,9 +385,30 @@ export function createApp(options: ServerOptions) {
           if (events[2] === '/approve' && method === 'POST') {
             const body = await readJson(req);
             const ids = Array.isArray(body.sceneIds) ? body.sceneIds.map(String) : undefined;
-            const approved = runner.approve(job.id, ids, body.script && typeof body.script === 'object' ? (body.script as never) : undefined);
-            auditEvent({ event: 'job.approved', jobId: job.id, scenes: ids?.length }, req, token);
-            sendJson(res, 200, { job: ownJob(approved) });
+            const override = body.override === true;
+            try {
+              const approved = runner.approve(job.id, ids, body.script && typeof body.script === 'object' ? (body.script as never) : undefined, override);
+              auditEvent({ event: 'job.approved', jobId: job.id, scenes: ids?.length }, req, token);
+              if (override && approved.review?.overridden) auditEvent({ event: 'approval.overridden', jobId: job.id, blockers: approved.review.blockers.length }, req, token);
+              sendJson(res, 200, { job: ownJob(approved) });
+            } catch (err) {
+              if (!(err instanceof ApprovalBlocked)) throw err;
+              // Unsupported claims stop approval until the user has read them and explicitly overrides.
+              auditEvent({ event: 'access.denied', path: `/api/jobs/${job.id}/approve`, reason: 'no-token' }, req, token);
+              sendJson(res, 409, { error: err.message, blockers: err.blockers });
+            }
+            return;
+          }
+          if (events[2] === '/direct' && method === 'POST') {
+            const body = await readJson(req);
+            const directed = runner.direct(job.id, body as never, (body.creative && typeof body.creative === 'object' ? body.creative : {}) as never);
+            auditEvent({ event: 'job.directed', jobId: job.id, director: job.input.director ?? 'ai', scenes: 0, note: 'queued' }, req, token);
+            sendJson(res, 200, { job: ownJob(directed) });
+            return;
+          }
+          if (events[2] === '/analyze' && method === 'POST') {
+            const body = await readJson(req);
+            sendJson(res, 200, { job: ownJob(runner.reanalyze(job.id, body.refresh !== false)) });
             return;
           }
           if (events[2] === '/render' && method === 'POST') {
@@ -402,6 +436,19 @@ export function createApp(options: ServerOptions) {
           }
           if (events[2] === '/download-links' && method === 'POST') {
             const body = await readJson(req);
+            // A finished cut with a failed blocking check is not approved for export until the user overrides.
+            const release = job.manifest?.release;
+            if (release && !release.approved && body.override !== true) {
+              auditEvent({ event: 'access.denied', path: `/api/jobs/${job.id}/download-links`, reason: 'no-token' }, req, token);
+              sendJson(res, 409, { error: `Export blocked: ${release.blockers.slice(0, 3).join(' · ')}`, blockers: release.blockers });
+              return;
+            }
+            if (release && !release.approved && body.override === true) {
+              release.overridden = true;
+              job.manifest && (job.manifest.release = release);
+              store.update(job.id, { manifest: job.manifest });
+              auditEvent({ event: 'release.overridden', jobId: job.id, blockers: release.blockers.length }, req, token);
+            }
             const paths = Array.isArray(body.paths) ? body.paths.map(String).slice(0, 40) : [];
             const ttlSec = Math.min(Math.max(Number(body.ttlSec) || 600, 30), 3600);
             const links: Record<string, string> = {};
@@ -458,6 +505,9 @@ export function createApp(options: ServerOptions) {
             narrationConfigured: { azure: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION), elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY) },
             allowPrivate: options.allowPrivate === true,
             llm: llmConfigured(),
+            director: { ai: llmConfigured(), rules: true },
+            analysis: { maxPages: 12, maxDepth: 2 },
+            tolerance: 'max(1.5s, 5%)',
             creative: {
               modes: [{ id: 'professional', label: 'Professional' }, { id: 'viral', label: 'Viral-style' }, { id: 'story', label: 'Brand story' }],
               durations: [15, 30, 45, 60, 90],
@@ -493,10 +543,13 @@ export function createApp(options: ServerOptions) {
 }
 
 function summary(job: import('./types.ts').Job) {
-  const { manifest, ...rest } = job;
+  const { manifest, analysis, review, ...rest } = job;
   return {
     ...rest,
-    siteName: manifest?.siteName,
+    ...(analysis ? { analysisSummary: { id: analysis.id, siteName: analysis.siteName, productCategory: analysis.productCategory, pages: analysis.pages.length, segments: analysis.segments.length } } : {}),
+    ...(review ? { reviewSummary: { source: review.source, score: review.score, blockers: review.blockers.length } } : {}),
+    release: manifest?.release,
+    siteName: manifest?.siteName ?? analysis?.siteName,
     devices: manifest ? Object.values(manifest.devices).map((d) => ({ name: d.name, status: d.status })) : undefined,
   };
 }

@@ -194,7 +194,8 @@
   .plan-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 20px;margin-bottom:18px}
   .director{display:flex;gap:14px;flex:1 1 320px;min-width:0}
   .director .avatar{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#6366f1,#22d3ee);color:#fff;font-weight:800;display:grid;place-items:center;flex:none;font-size:18px}
-  .director .who{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .director>div:last-child{flex:1;min-width:0}
+  .director .who{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
   .director p{margin:4px 0 0;color:var(--text);font-size:15px;line-height:1.45}
   .plan .actions{display:flex;gap:10px;align-items:center}
   .plan .actions .primary{width:auto;padding:11px 18px}
@@ -219,6 +220,54 @@
   .skipped ul{margin:8px 0 0;padding-left:18px;display:grid;gap:4px}
   .seg.small button{padding:6px 10px;font-size:12px}
   .quality{margin:16px 20px 0;padding:10px 12px;border:1px solid rgba(96,165,250,.35);background:rgba(96,165,250,.08);color:#bfdbfe;border-radius:10px;font-size:12.5px}
+
+  /* website intelligence map */
+  .map{padding:22px 24px}
+  .map .summary{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;margin-bottom:18px}
+  @media (max-width:900px){.map .summary{grid-template-columns:1fr}}
+  .map .summary .cardx{background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+  .map .summary h3{margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+  .map .summary p{margin:0;font-size:14px;line-height:1.5}
+  .conf{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 8px;margin-top:8px}
+  .conf i{width:44px;height:5px;border-radius:99px;background:var(--line-2);display:inline-block;overflow:hidden}
+  .conf i b{display:block;height:100%;background:var(--accent-2)}
+  .segments{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .segment{border:1px solid var(--line);border-radius:12px;background:var(--panel-2);padding:12px 14px}
+  .segment.off{opacity:.55}
+  .segment .head{display:grid;grid-template-columns:auto 56px minmax(0,1fr) auto;gap:12px;align-items:start}
+  .segment .thumb{width:56px;height:36px;border-radius:6px;overflow:hidden;background:#0e1016;border:1px solid var(--line);flex:none}
+  .segment .thumb img{display:block;width:100%;height:100%;object-fit:cover}
+  .segment .head b{font-size:14.5px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .segment .head small{display:block;color:var(--muted);font-size:12.5px;margin-top:3px;line-height:1.4}
+  .segment .meta{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--dim);text-align:right;white-space:nowrap}
+  .segment details{margin-top:10px;font-size:12.5px}
+  .segment details summary{cursor:pointer;color:var(--accent-2);font-weight:600;font-size:12.5px;list-style:none;display:inline}
+  .segment details summary::before{content:'▸ '}.segment details[open] summary::before{content:'▾ '}
+  .chips.pick{margin-top:10px}
+  .chip.pick{cursor:pointer;user-select:none}
+  .chip.pick input{margin:0;accent-color:var(--accent)}
+  .chip.pick.on{border-color:var(--accent);color:var(--text);background:var(--accent-soft)}
+  .notes{display:grid;grid-template-columns:1fr;gap:10px;margin-top:16px}
+  .notes label{display:block;font-size:11.5px;font-weight:600;color:var(--dim);margin-bottom:4px}
+  .notes textarea{width:100%;background:var(--panel-2);border:1px solid var(--line-2);border-radius:9px;color:var(--text);padding:9px 11px;font:13.5px/1.5 var(--font);resize:vertical;min-height:48px}
+  .map .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;align-items:center}
+  .map .actions .primary{width:auto;padding:11px 18px}
+  .map .actions .primary:disabled{opacity:.5;cursor:not-allowed}
+  .gating{margin:14px 20px 0;padding:12px 14px;border:1px solid rgba(248,113,113,.4);background:rgba(248,113,113,.08);color:#fecaca;border-radius:10px;font-size:12.5px}
+  .gating label{display:flex;gap:8px;align-items:flex-start;margin-top:8px;cursor:pointer;font-size:13px}
+  .gating input{margin:3px 0 0;accent-color:var(--accent)}
+  .gating ul{margin:6px 0 0;padding-left:18px}
+  .pill.analyzed{background:rgba(96,165,250,.14);color:#93c5fd}
+  .review{margin:14px 20px 0;padding:14px 16px;border:1px solid #4338ca;background:rgba(99,102,241,.08);border-radius:12px}
+  .review .rhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+  .review .rhead b{font-size:14px}
+  .review .score{margin-left:auto;font-size:24px;font-weight:800;letter-spacing:-.02em}
+  .review .score small{font-size:12px;color:var(--muted);font-weight:600}
+  .review .rdims{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 16px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+  .review .rdims b{color:var(--text);font-variant-numeric:tabular-nums}
+  .review .disclaimer{margin-top:10px;font-size:12px;color:var(--muted);font-style:italic}
+  .review .rnotes{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted)}
+  .badge.ai{color:#a5b4fc;border-color:#4338ca;background:rgba(99,102,241,.12)}
 
   /* toasts */
   .toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:50}
@@ -344,6 +393,12 @@
           <button type="button" data-v="scroll"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5v11M4.5 10 8 13.5 11.5 10"/></svg>Scroll-through</button>
         </div>
         <p class="hint" id="modeHint">Rawi looks for switches, themes, tabs and navigation worth showing, and asks you to approve the scenes before recording.</p>
+        <select id="planning" class="select" aria-label="How Rawi plans the scenes" style="margin-top:10px">
+          <option value="ai">AI director — explores and understands the site first (recommended)</option>
+          <option value="analyze">Discover first — show me the website map, then I choose what to show</option>
+          <option value="rules">Rule-based director — quick pattern match, no model needed</option>
+        </select>
+        <p class="hint" id="planningHint"></p>
       </div>
       <div class="field" style="margin-bottom:18px" id="narrationField">
         <label>Narration</label>
@@ -427,6 +482,7 @@
   const ownerHeaders = () => (owner ? { 'x-rawi-owner': owner } : {});
   const ownerQuery = () => (owner ? `?o=${encodeURIComponent(owner)}` : '');
 
+  let configCache = null;
   const state = {
     jobs: [],
     current: null,
@@ -456,8 +512,10 @@
 
   /* ---------- signed media links (short-lived, scoped) ---------- */
   const linksFor = {};
+  const exportOverride = {};
   async function hydrateMedia(job) {
-    if (!job || !job.manifest || DEMO) return;
+    // A job that is only "analysed" has no manifest yet, but its map's screenshots live in the run folder.
+    if (!job || (!job.manifest && !job.analysis) || DEMO) return;
     const root = $('#resultBody');
     if (!root) return;
     const wanted = [...new Set(Array.from(root.querySelectorAll('[data-media]')).flatMap((el) => [el.dataset.media, el.dataset.mediaPoster].filter(Boolean)))].filter((rel) => !linksFor[`${job.id}|${rel}`]);
@@ -469,10 +527,10 @@
     });
     if (!wanted.length) { apply(); return; }
     try {
-      const { links } = await api(`/api/jobs/${job.id}/download-links`, { method: 'POST', body: JSON.stringify({ paths: wanted, ttlSec: 600 }) });
+      const { links } = await api(`/api/jobs/${job.id}/download-links`, { method: 'POST', body: JSON.stringify({ paths: wanted, ttlSec: 600, ...(exportOverride[job.id] ? { override: true } : {}) }) });
       Object.entries(links).forEach(([rel, url]) => { linksFor[`${job.id}|${rel}`] = url; });
       apply();
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { if (!/Export blocked/.test(err.message)) toast(err.message, true); }
   }
 
   /* ---------- toasts ---------- */
@@ -498,6 +556,10 @@
   const narrSeg = $('#narrSeg');
   const voiceSel = $('#voice');
   const statevoices = { en: [], ar: [] };
+  const planningOf = () => $('#planning').value;
+  const planningHint = () => ({ ai: 'Rawi maps the site first, then a language model plans a real user journey — every proposed step is safety-checked, and the rule-based director steps in if the model fails. The site map is reused while it stays fresh.', analyze: 'Rawi maps the website into segments and stops there. You choose what to show, add notes, and then direct the demo.', rules: 'The built-in director recognises switches, themes, tabs and navigation on the entry page. No model needed.' })[planningOf()];
+  $('#planning').addEventListener('change', () => { $('#planningHint').textContent = planningHint(); });
+  $('#planningHint').textContent = planningHint();
   segClick(deviceSeg);
   const modeOf = () => modeSeg.querySelector('button.on').dataset.v;
   const narrOf = () => narrSeg.querySelector('button.on').dataset.v;
@@ -516,7 +578,8 @@
     $('#modeHint').textContent = directed
       ? 'Rawi looks for switches, themes, tabs and navigation worth showing, and asks you to approve the scenes before recording.'
       : 'Films each page from top to bottom, with a caption for every page.';
-    $('#submitLabel').textContent = directed ? 'Plan my demo' : 'Capture site';
+    $('#planning').parentElement.style.display = directed ? '' : 'none';
+    $('#submitLabel').textContent = directed ? (planningOf() === 'analyze' ? 'Discover the website' : planningOf() === 'ai' ? 'Plan with the AI director' : 'Plan my demo') : 'Capture site';
     fillVoices();
   };
   const creativeSeg = $('#creativeSeg');
@@ -564,13 +627,14 @@
     if (!url) return $('#url').focus();
     const v = deviceSeg.querySelector('button.on').dataset.v;
     const devices = v === 'both' ? ['desktop', 'mobile'] : [v];
-    const mode = modeOf();
+    const mode = modeOf() === 'directed' && planningOf() === 'analyze' ? 'analyze' : modeOf();
     const narration = narrOf();
+    const planning = planningOf();
     state.busy = true;
     $('#submitBtn').disabled = true;
     try {
-      const { job } = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ url, devices, maxPages: state.pages, allowPrivate: $('#allowPrivate').checked, vertical: $('#vertical').checked, mode, narration: mode === 'directed' ? narration : 'none', voice: voiceSel.value || undefined, ...(mode === 'directed' && narration !== 'none' ? { creative: creativeOf() } : {}) }) });
-      toast(mode === 'directed' ? `Reading ${url} and planning scenes…` : `Capturing ${url}…`);
+      const { job } = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ url, devices, maxPages: state.pages, allowPrivate: $('#allowPrivate').checked, vertical: $('#vertical').checked, mode, director: planning === 'rules' ? 'rules' : 'ai', narration: mode === 'directed' ? narration : 'none', voice: voiceSel.value || undefined, ...(mode !== 'scroll' && narration !== 'none' ? { creative: creativeOf() } : {}) }) });
+      toast(mode === 'analyze' ? `Exploring ${url} and building the map…` : mode === 'directed' ? `Reading ${url} and planning scenes…` : `Capturing ${url}…`);
       await selectJob(job.id, true);
     } catch (err) {
       toast(err.message, true);
@@ -640,7 +704,7 @@
     return ['desktop', 'mobile'].filter((k) => d[k] && d[k].status === 'done');
   };
 
-  const stepLabel = (st) => (st.action === 'click' ? `Click “${st.label}”` : st.action === 'scroll' ? `Scroll ${st.to}` : st.action === 'type' ? `Type “${st.text}”` : st.action === 'press' ? `Press ${st.key}` : `Hold ${(st.ms / 1000).toFixed(1)}s`);
+  const stepLabel = (st) => (st.action === 'click' ? `Click “${st.label}”` : st.action === 'hover' ? `Hover “${st.label}”` : st.action === 'scroll' ? `Scroll ${st.to === 'top' ? 'up' : st.to === 'bottom' ? 'down' : 'to the section'}` : st.action === 'type' || st.action === 'search' ? `Type “${st.text}”${st.action === 'search' ? ' + Enter' : ''}` : st.action === 'press' ? `Press ${st.key}` : st.action === 'navigate' ? `Open ${st.url.replace(/^https?:\/\/[^/]+/, '') || '/'}` : `Hold ${(st.ms / 1000).toFixed(1)}s`);
 
   function runningState(job) {
     const devices = job.input?.devices || ['desktop', 'mobile'];
@@ -696,16 +760,23 @@
     const plan = job.plan;
     const scenes = script.scenes || [];
     const generator = script.generator === 'llm' ? 'Written by the AI scriptwriter, grounded in the page' : 'Written by Rawi\u2019s built-in scriptwriter';
+    const aiPlan = plan.generator === 'ai';
+    const blockers = job.review?.blockers ?? [];
+    const removed = plan.removed ?? [];
     const unknown = script.brief?.unknown?.length ? ` Unknown: ${script.brief.unknown.join(', ')}.` : '';
     return `<div class="plan">
       <div class="plan-head">
-        <div class="director"><div class="avatar">R</div><div><div class="who">Rawi · ${esc(MODE_LABEL[script.mode] || script.mode)} · your director</div><p>${esc(plan.notes[0] || '')}</p></div></div>
+        <div class="director"><div class="avatar">R</div><div><div class="who">Rawi · ${esc(MODE_LABEL[script.mode] || script.mode)} · your director <span class="badge${aiPlan ? ' ai' : ''}">${aiPlan ? 'AI director' : 'Rule-based director'}</span></div><p>${esc(plan.notes[0] || '')}</p></div></div>
         <div class="actions">
           <button type="button" class="ghost" id="rehookBtn" title="Write three new opening hooks">New hooks</button>
           <button type="button" class="ghost" id="rewriteBtn" title="Rewrite the script with the creative settings on the left">Rewrite script</button>
-          <button type="button" class="primary" id="approveBtn">Record ${scenes.length} scene${scenes.length === 1 ? '' : 's'}</button>
+          ${job.analysis ? `<button type="button" class="ghost" id="backToMapBtn" title="Change which segments the storyboard draws on">Back to the map</button>` : ''}
+          <button type="button" class="primary" id="approveBtn" ${blockers.length ? 'disabled' : ''}>Record ${scenes.length} scene${scenes.length === 1 ? '' : 's'}</button>
         </div>
       </div>
+      ${reviewHtml(job.review)}
+      ${blockers.length ? `<div class="gating"><b>Approval blocked.</b> These lines make claims the website does not support or fail a technical check. Fix them in the editor above, or override after reading them:<ul>${blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul><label><input type="checkbox" id="overrideBox"> I have read these issues and approve anyway</label></div>` : ''}
+      ${removed.length ? `<details class="skipped"><summary>Removed by the safety validator (${removed.length})</summary><ul>${removed.map((r) => `<li><b>${esc(r.sceneId)}</b> — ${esc(r.reason)}</li>`).join('')}</ul></details>` : ''}
       <div class="brief">
         <span class="badge${script.generator === 'llm' ? ' llm' : ''}">${esc(generator)}</span>
         <span>Offer on the page: <b>${esc(script.brief?.offer || '')}</b></span>
@@ -719,7 +790,8 @@
           <label class="pick"><input type="checkbox" checked aria-label="Include scene"><span class="n">${i + 1}</span></label>
           <div class="body" style="min-width:0;flex:1">
             <div class="top"><b>${esc(sc.onScreenText || planned.title)}</b><span class="kind">${esc(planned.kind)}</span><span class="line-count" data-count="${esc(sc.id)}">${sc.narration[lang].trim().split(/\s+/).length} words</span></div>
-            <div class="steps">${planned.steps.map(stepLabel).join(' <i>→</i> ')}</div>
+            <div class="steps">${planned.steps.map(stepLabel).join(' <i>→</i> ')}${planned.url && planned.url !== job.analysis?.entryUrl ? ` <i>·</i> on ${esc(planned.url.replace(/^https?:\/\/[^/]+/, '') || '/')}` : ''}</div>
+            ${planned.rationale ? `<details><summary>Why this scene is here</summary><p><span>WHY</span>${esc(planned.rationale.why)}</p><p><span>LEARN</span>${esc(planned.rationale.viewerLearns)}</p><p><span>SEE</span>${esc(planned.rationale.visual)}</p><p><span>PLACE</span>${esc(planned.rationale.placement)} · priority ${planned.rationale.priority}/5</p></details>` : ''}
             <span class="lang">${lang === 'ar' ? 'AR — the spoken line' : 'EN — the spoken line'}</span>
             <textarea data-line="${esc(sc.id)}" rows="2" aria-label="Narration for ${esc(sc.onScreenText || planned.title)}">${esc(sc.narration[lang])}</textarea>
             <details><summary>${other === 'ar' ? 'Arabic version' : 'English version'}</summary><span class="lang">${other.toUpperCase()}</span><textarea data-line-ar="${esc(sc.id)}" rows="2">${esc(sc.narration[other])}</textarea></details>
@@ -735,6 +807,67 @@
     </div>`;
   }
 
+  const confidence = (c, label) => `<span class="conf">${label}<i><b style="width:${Math.round((c ?? 0) * 100)}%"></b></i>${Math.round((c ?? 0) * 100)}%</span>`;
+  const PAGE_TYPE = { home: 'home', listing: 'listing', detail: 'item', pricing: 'pricing', about: 'about', contact: 'contact', services: 'services', content: 'content', auth: 'sign-in', account: 'account', cart: 'cart', careers: 'careers', legal: 'legal', other: 'other' };
+  const VALUE_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
+  const COMPLEXITY_LABEL = { simple: 'Simple', moderate: 'Moderate', complex: 'Complex' };
+
+  function mapState(job) {
+    const a = job.analysis;
+    const sel = job.selection || { segmentIds: a.recommendations.segmentIds, featureIds: a.features.filter((f) => f.demonstrable && f.audienceValue === 'high').map((f) => f.id).slice(0, 6), workflowIds: a.workflows.filter((w) => w.demonstrable).map((w) => w.id) };
+    const shot = (page) => (page.screenshot?.hero ? `<div class="thumb"><img data-media="analysis/${esc(page.screenshot.hero)}" alt="${esc(page.title || page.id)}"></div>` : '<div class="thumb"></div>');
+    const pageChip = (p, pageId) => { const pg = a.pages.find((x) => x.id === pageId); return pg ? `<label class="chip pick${p ? ' on' : ''}"><input type="checkbox" data-page="${esc(pageId)}" ${p ? 'checked' : ''}> ${esc(pg.title || PAGE_TYPE[pg.type] || pg.id)} <span style="color:var(--dim)">${esc(PAGE_TYPE[pg.type] || pg.type)}${pg.typeConfidence < 0.6 ? ' · unsure' : ''}</span></label>` : ''; };
+    const featureChip = (f, on) => `<label class="chip pick${on ? ' on' : ''}" title="${esc(f.description)}"><input type="checkbox" data-feature="${esc(f.id)}" ${on ? 'checked' : ''}> ${f.demonstrable ? '' : '🔒 '}${esc(f.title)}</label>`;
+    const aiAvailable = configCache?.director?.ai === true;
+    return `<div class="map">
+      <div class="plan-head">
+        <div class="director"><div class="avatar">R</div><div><div class="who">Rawi · website intelligence map</div><p>${esc(a.recommendations.reason)}</p></div></div>
+        <div class="actions">
+          <button type="button" class="ghost" id="exploreAgainBtn" title="Explore the website again and rebuild the map">Explore again</button>
+          <button type="button" class="primary" id="directBtn" ${aiAvailable ? '' : ''}>Plan ${aiAvailable ? 'with the AI director' : '(rule-based: no model configured)'}</button>
+        </div>
+      </div>
+      <div class="summary">
+        <div class="cardx"><h3>What this site is for</h3><p>${esc(a.purpose.text)}</p>${confidence(a.purpose.confidence, 'confidence')}</div>
+        <div class="cardx"><h3>Who it speaks to</h3><p>${esc(a.audience.text)}</p>${confidence(a.audience.confidence, 'confidence')}</div>
+        <div class="cardx"><h3>What was verified</h3><p style="font-size:13px">${a.stats.pagesVisited} pages read · ${a.segments.length} segments · ${a.features.length} features · ${a.workflows.length} journeys.<br>Category: <b>${esc(a.productCategory)}</b>${a.frameworks.length ? ` · ${esc(a.frameworks.join(', '))}` : ''}.<br><span style="color:var(--dim)">Limits: ${a.limits.maxPages} pages, depth ${a.limits.maxDepth}${a.limits.robotsRespected ? ', robots.txt respected' : ''}.</span></p></div>
+      </div>
+      <ol class="segments">${a.segments.map((s) => `<li class="segment${sel.segmentIds.includes(s.id) ? '' : ' off'}" data-segment="${esc(s.id)}">
+        <div class="head">
+          <label class="pick" style="display:flex;align-items:center;gap:10px;cursor:pointer"><input type="checkbox" data-segment-check="${esc(s.id)}" ${sel.segmentIds.includes(s.id) ? 'checked' : ''} ${s.accessible ? '' : 'disabled'} aria-label="Select segment ${esc(s.title)}"><span class="n">S</span></label>
+          ${s.pageIds.map((id) => a.pages.find((x) => x.id === id)).filter(Boolean).slice(0, 1).map(shot).join('') || '<div></div>'}
+          <div style="min-width:0"><b>${esc(s.title)} <span class="kind">${esc(PAGE_TYPE[a.pages.find((x) => x.id === s.pageIds[0])?.type] || 'segment')}</span>${!s.accessible ? '<span class="chip warn"><span class="dot"></span>needs login</span>' : ''}</b><small>${esc(s.purpose)}</small></div>
+          <div class="meta"><span>${VALUE_LABEL[s.creativeValue]} value</span><span>${COMPLEXITY_LABEL[s.demoComplexity]} to demo</span><span>~${s.estimatedDemoSeconds}s</span>${confidence(s.confidence, '')}</div>
+        </div>
+        <details><summary>${s.pageIds.length} page${s.pageIds.length === 1 ? '' : 's'}, ${s.featureIds.length} feature${s.featureIds.length === 1 ? '' : 's'}</summary>
+          <div class="chips pick">${s.pageIds.map((id) => pageChip(sel.segmentIds.includes(s.id), id)).join('')}${s.featureIds.map((id) => a.features.find((f) => f.id === id)).filter(Boolean).map((f) => featureChip(f, sel.featureIds.includes(f.id))).join('')}</div>
+        </details>
+      </li>`).join('')}</ol>
+      ${a.workflows.length ? `<div style="margin-top:16px"><div class="pane"><div class="label">Journeys Rawi can demonstrate</div><div class="chips pick">${a.workflows.map((w) => `<label class="chip pick${sel.workflowIds.includes(w.id) ? ' on' : ''}" title="${esc(w.purpose)}"><input type="checkbox" data-workflow="${esc(w.id)}" ${sel.workflowIds.includes(w.id) ? 'checked' : ''} ${w.demonstrable ? '' : 'disabled'}> ${esc(w.title)} <span style="color:var(--dim)">${w.steps.length} steps${w.requiresAuth ? ' · needs login' : ''}</span></label>`).join('')}</div></div></div>` : ''}
+      ${a.features.filter((f) => !f.demonstrable).length ? `<div class="skipped" style="margin-top:14px"><summary>Features shown but not demonstrated (${a.features.filter((f) => !f.demonstrable).length})</summary><ul>${a.features.filter((f) => !f.demonstrable).map((f) => `<li><b>${esc(f.title)}</b> — ${esc(f.description)}</li>`).join('')}</ul></div>` : ''}
+      <div class="notes">
+        <div><label for="focusNotes">What should the video lead with? (optional)</label><textarea id="focusNotes" rows="2" placeholder="e.g. lead with the search, keep it under 30 seconds, show the contact page at the end">${esc(job.selection?.notes ?? '')}</textarea></div>
+        <div><label for="missingNotes">What is missing from this map? (optional)</label><textarea id="missingNotes" rows="2" placeholder="A page or feature you know the site has but Rawi did not find"></textarea></div>
+      </div>
+      ${a.inaccessible.length ? `<p class="note" style="margin-top:14px"><b>Not reachable:</b> ${a.inaccessible.map((i) => esc(i.reason)).join(' · ')}</p>` : ''}
+      ${a.uncertainties.length ? `<details class="skipped" style="margin-top:10px"><summary>What Rawi is not sure about (${a.uncertainties.length})</summary><ul>${a.uncertainties.map((u) => `<li>${esc(u)}</li>`).join('')}</ul></details>` : ''}
+      ${a.warnings.length ? `<ul class="warnlist">${a.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      <p class="note" style="margin-top:12px">Tick segments, pages and features to include them; leave the rest out. Rawi's ticks are recommendations, not decisions — your choice decides what the storyboard shows.</p>
+    </div>`;
+  }
+
+  /** The model's review of the script: an opinion of the writing, clearly not a measure of engagement. */
+  function reviewHtml(review) {
+    if (!review) return '';
+    if (review.source === 'none') return `<div class="review"><div class="rhead"><b>Review</b><span class="badge">no AI review</span></div><p class="disclaimer">${esc(review.label)}. Approval gates still apply.</p>${review.blockers.length ? `<ul class="rnotes">${review.blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}</div>`;
+    return `<div class="review">
+      <div class="rhead"><b>AI review score</b><span class="badge ai">${esc(review.model || 'model')}</span><span class="score">${review.score == null ? '–' : review.score}<small>/100</small></span></div>
+      <div class="rdims">${Object.entries(review.scores || {}).map(([k, v]) => `<div><span>${esc(k)} <i style="color:var(--dim)">(${review.notes?.[k] ? esc(review.notes[k]) : 'no note'})</i></span> <b>${typeof v === 'number' ? v.toFixed(1) : '–'}/10</span></div>`).join('')}</div>
+      <p class="disclaimer">${esc(review.disclaimer || 'An AI review is not evidence of audience engagement.')}</p>
+      ${review.blockers.length ? `<ul class="rnotes">${review.blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+    </div>`;
+  }
+
   function planState(job) {
     if (job.script) return scriptStudio(job);
     const plan = job.plan;
@@ -742,7 +875,7 @@
     const scenes = plan.scenes || [];
     return `<div class="plan">
       <div class="plan-head">
-        <div class="director"><div class="avatar">R</div><div><div class="who">Rawi · your director</div><p>${esc(plan.notes[0] || '')}</p></div></div>
+        <div class="director"><div class="avatar">R</div><div><div class="who">Rawi · your director <span class="badge${plan.generator === 'ai' ? ' ai' : ''}">${plan.generator === 'ai' ? 'AI director' : 'Rule-based director'}</span></div><p>${esc(plan.notes[0] || '')}</p></div></div>
         <div class="actions"><button type="button" class="primary" id="approveBtn">Record ${scenes.length} scenes</button></div>
       </div>
       <ol class="scenes">${scenes.map((sc, i) => `<li class="scene" data-id="${esc(sc.id)}">
@@ -761,6 +894,11 @@
     const job = state.current;
     const body = $('#resultBody');
     if (!job || !job.manifest) {
+      if (job && job.status === 'analyzed' && job.analysis) {
+        body.innerHTML = mapState(job);
+        hydrateMedia(job);
+        return;
+      }
       if (job && job.status === 'planned') {
         body.innerHTML = planState(job);
         return;
@@ -802,6 +940,8 @@
         <div class="chips">${chips.join('')}</div>
       </div>
       ${m.warnings?.length ? `<div class="warnbox">${m.warnings.map(esc).join('<br>')}</div>` : ''}
+      ${m.timeline ? `<div class="quality"><b>Target length:</b> ${m.timeline.targetSec}s requested · ${m.timeline.withinTolerance ? `met within tolerance` : `not met`}${m.timeline.droppedSceneIds.length ? ` · ${m.timeline.droppedSceneIds.length} scene${m.timeline.droppedSceneIds.length === 1 ? '' : 's'} left out to fit` : ''}.</div>` : ''}
+      ${m.release && !m.release.approved && !m.release.overridden ? `<div class="gating" id="exportGate"><b>Export blocked.</b> The finished cut failed a technical check that gates approval:<ul>${m.release.blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul><label><input type="checkbox" id="exportOverride"> I accept this cut and want to download it anyway</label></div>` : m.release?.overridden ? `<div class="quality"><b>Export:</b> downloaded with the blocking checks overridden.</div>` : ''}
       ${m.script ? packHtml(m.script, m.narration === 'ar' ? 'ar' : 'en') : ''}
       ${m.quality?.length ? `<div class="quality"><b>Quality check:</b> ${m.quality.map((q) => esc(q.message)).join(' · ')}</div>` : ''}
       <div id="evaluationSlot"></div>
@@ -886,12 +1026,12 @@
 
   function evaluationHtml(ev, label) {
     const tech = ev.dimensions.find((d) => d.key === 'technical');
-    const scoreText = ev.score == null ? `${tech?.score ?? '–'}<small>/10 technical</small>` : `${ev.score}<small>/100</small>`;
+    const scoreText = ev.score == null ? `${tech?.score ?? '–'}<small>/10 technical</small>` : `${ev.score}<small>/100 human</small>`;
     return `<div class="eval">
       <div class="eval-head"><b>Quality · ${esc(label)}</b><span class="chip${ev.technicalOnly ? ' warn' : ''}"><span class="dot"></span>${ev.technicalOnly ? 'Creative review pending' : 'Fully scored'}</span><span class="eval-score">${scoreText}</span></div>
       <div class="dims">${ev.dimensions.map((d) => `<div class="dim"><span>${esc(d.label)} <span style="color:var(--dim)">${Math.round(d.weight * 100)}%</span></span><b class="${d.score == null ? 'pending' : ''}">${d.score == null ? 'needs review' : d.score.toFixed(1)}</b></div>`).join('')}</div>
       <div class="checks">${ev.checks.map((c) => `<span class="check-pill${c.passed ? '' : ' fail'}" title="${esc(c.detail)}">${c.passed ? '✓' : '✗'} ${esc(c.label)}</span>`).join('')}</div>
-      ${ev.technicalOnly ? `<details class="rate"><summary>Rate the creative quality (0–10 each) — this completes the score</summary>
+      ${ev.technicalOnly ? `<details class="rate"><summary>Rate the creative quality (0–10 each) — only human ratings complete this score</summary>
         <form id="rateForm"><div class="dims">${ev.dimensions.filter((d) => d.key !== 'technical').map((d) => `<label class="dim" style="border:0"><span>${esc(d.label)}</span><input data-dim="${d.key}" type="number" min="0" max="10" step="0.5" placeholder="0–10"></label>`).join('')}</div><button class="primary" type="submit">Save rating</button></form></details>` : ''}
     </div>`;
   }
@@ -984,8 +1124,15 @@
   });
   $('#resultCard').addEventListener('change', (e) => {
     const radio = e.target.closest('input[name="hook"]');
-    if (!radio) return;
-    $('#resultBody').querySelectorAll('.hook').forEach((h) => h.classList.toggle('on', h.querySelector('input').checked));
+    if (radio) { $('#resultBody').querySelectorAll('.hook').forEach((h) => h.classList.toggle('on', h.querySelector('input').checked)); return; }
+    const seg = e.target.closest('input[data-segment-check]');
+    if (seg) { const li = seg.closest('.segment'); li?.classList.toggle('off', !seg.checked); li?.querySelectorAll('input[data-page]').forEach((i) => { i.checked = seg.checked; i.closest('.chip')?.classList.toggle('on', seg.checked); }); return; }
+    const pick = e.target.closest('.chip.pick input');
+    if (pick) { pick.closest('.chip')?.classList.toggle('on', pick.checked); return; }
+    const ov = e.target.closest('#overrideBox');
+    if (ov && state.current?.review) { const btn = $('#approveBtn'); if (btn) btn.disabled = !ov.checked && (state.current.review.blockers?.length ?? 0) > 0; return; }
+    const ex = e.target.closest('#exportOverride');
+    if (ex && state.current) { exportOverride[state.current.id] = ex.checked; if (ex.checked) { hydrateMedia(state.current); } }
   });
   $('#resultCard').addEventListener('click', async (e) => {
     const scene = e.target.closest('.scene');
@@ -1005,15 +1152,46 @@
       finally { state.busy = false; }
       return;
     }
+    const direct = e.target.closest('#directBtn');
+    if (direct && state.current && !state.busy) {
+      const pick = (sel) => Array.from($('#resultBody').querySelectorAll(sel)).filter((i) => i.checked).map((i) => i.dataset.segmentCheck || i.dataset.feature || i.dataset.workflow);
+      const segmentIds = pick('input[data-segment-check]');
+      const featureIds = pick('input[data-feature]');
+      const workflowIds = pick('input[data-workflow]');
+      if (!segmentIds.length && !featureIds.length) return toast('Choose at least one segment or feature to show.', true);
+      const notes = [`Focus: ${$('#focusNotes')?.value.trim()}`, $('#missingNotes')?.value.trim() ? `Missing from the map: ${$('#missingNotes').value.trim()}` : ''].filter((s) => s && s !== 'Focus: ').join('\n') || undefined;
+      state.busy = true;
+      direct.disabled = true;
+      try {
+        await api(`/api/jobs/${state.current.id}/direct`, { method: 'POST', body: JSON.stringify({ segmentIds, featureIds, workflowIds, notes, creative: creativeOf() }) });
+        toast('Directing the storyboard from your selection…');
+        await selectJob(state.current.id, true);
+      } catch (err) { toast(err.message, true); }
+      finally { state.busy = false; }
+      return;
+    }
+    const again = e.target.closest('#exploreAgainBtn');
+    if (again && state.current && !state.busy) {
+      state.busy = true;
+      try { await api(`/api/jobs/${state.current.id}/analyze`, { method: 'POST', body: JSON.stringify({ refresh: true }) }); toast('Exploring the website again…'); await selectJob(state.current.id, true); }
+      catch (err) { toast(err.message, true); }
+      finally { state.busy = false; }
+      return;
+    }
+    const back = e.target.closest('#backToMapBtn');
+    if (back && state.current && !state.busy) {
+      state.current.status = 'analyzed'; renderResult(); return;
+    }
     const approve = e.target.closest('#approveBtn');
-    if (approve && state.current && !state.busy) {
+    if (approve && state.current && !state.busy && !approve.disabled) {
       const ids = Array.from($('#resultBody').querySelectorAll('.scene')).filter((li) => li.querySelector('input').checked).map((li) => li.dataset.id);
       if (!ids.length) return toast('Choose at least one scene to record.', true);
+      const override = Boolean($('#overrideBox')?.checked);
       state.busy = true;
       approve.disabled = true;
       try {
         const script = state.current.script ? collectScriptEdits(state.current.script) : undefined;
-        await api(`/api/jobs/${state.current.id}/approve`, { method: 'POST', body: JSON.stringify({ sceneIds: ids, ...(script ? { script } : {}) }) });
+        await api(`/api/jobs/${state.current.id}/approve`, { method: 'POST', body: JSON.stringify({ sceneIds: ids, ...(script ? { script } : {}), ...(override ? { override: true } : {}) }) });
         toast(`Recording ${ids.length} scene${ids.length === 1 ? '' : 's'}…`);
         await selectJob(state.current.id, true);
       } catch (err) { toast(err.message, true); }
@@ -1083,7 +1261,14 @@
   (async () => {
     try {
       const config = await api('/api/config').catch(() => ({}));
+      configCache = config;
       if (config.voices) { statevoices.en = config.voices.en || []; statevoices.ar = config.voices.ar || []; fillVoices(); }
+      if (config.director?.ai === false) {
+        $('#planning').querySelector('[value="ai"]').textContent = 'AI director — needs a language model (not configured on this worker)';
+        $('#planning').querySelector('[value="ai"]').disabled = true;
+        if ($('#planning').value === 'ai') $('#planning').value = config.mode === 'analyze' ? 'analyze' : 'analyze';
+        $('#planningHint').textContent = 'No language model is configured on this worker, so the rule-based director plans the scenes and the model review is unavailable. The website map still works.';
+      }
       if (config.allowPrivate === false) $('#allowPrivateRow').style.display = 'none';
       if (config.edgeTts === false && !config.narrationConfigured?.azure && !config.narrationConfigured?.elevenlabs) {
         narrSeg.querySelector('[data-v="none"]').click();

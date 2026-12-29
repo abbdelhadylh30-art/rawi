@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { openSync, readSync, closeSync, statSync } from 'node:fs';
 import type { Evaluation, QualityDimension, RunManifest, Script } from '../types.ts';
 import { chatJson, type LlmConfig } from './llm.ts';
+import { durationTolerance } from '../timeline.ts';
 
 export const DIMENSIONS: Array<{ key: QualityDimension['key']; label: string; weight: number }> = [
   { key: 'technical', label: 'Technical correctness', weight: 0.2 },
@@ -83,10 +84,15 @@ export interface EvaluateOptions {
   narrationExpected: boolean;
   script?: Script;
   llm?: LlmConfig | null;
+  /** The requested export length; when given, a blocking check measures the cut against it. */
+  targetSec?: number;
 }
 
+/** Blocking checks gate approval of the export; the rest only warn. */
+export const BLOCKING_CHECKS = new Set(['resolution', 'audio', 'black', 'faststart', 'duration', 'target']);
+
 /** Measures the rendered file and scores the technical dimension. */
-export async function evaluateTechnical(file: string, opts: Pick<EvaluateOptions, 'width' | 'height' | 'narrationExpected' | 'script'>): Promise<Evaluation> {
+export async function evaluateTechnical(file: string, opts: Pick<EvaluateOptions, 'width' | 'height' | 'narrationExpected' | 'script' | 'targetSec'>): Promise<Evaluation> {
   const checks: Evaluation['checks'] = [];
   const probe = await ffprobeJson(file);
   const video = probe.streams.find((s) => s.codec_type === 'video') ?? {};
@@ -102,7 +108,7 @@ export async function evaluateTechnical(file: string, opts: Pick<EvaluateOptions
   const fastStart = hasFastStart(file);
   const sceneCount = opts.script?.scenes.length ?? 0;
   const narrationScenes = opts.script?.scenes.length ?? 0;
-  const check = (id: string, label: string, passed: boolean, detail: string) => checks.push({ id, label, passed, detail });
+  const check = (id: string, label: string, passed: boolean, detail: string) => checks.push({ id, label, passed, detail, blocking: BLOCKING_CHECKS.has(id) });
 
   let score = 10;
   check('resolution', 'Frame size', Number(video.width) === opts.width && Number(video.height) === opts.height, `${video.width}×${video.height}, expected ${opts.width}×${opts.height}`);
@@ -127,6 +133,12 @@ export async function evaluateTechnical(file: string, opts: Pick<EvaluateOptions
   if (!fastStart) score -= 1;
   check('duration', 'Duration', videoDurationSec >= 5, `${videoDurationSec.toFixed(1)}s`);
   if (videoDurationSec < 5) score -= 3;
+  if (opts.targetSec) {
+    const tolerance = durationTolerance(opts.targetSec);
+    const within = Math.abs(videoDurationSec - opts.targetSec) <= tolerance;
+    check('target', 'Target length', within, `${videoDurationSec.toFixed(1)}s for a ${opts.targetSec}s target (±${tolerance.toFixed(1)}s)`);
+    if (!within) score -= 2;
+  }
 
   const technical: QualityDimension = { key: 'technical', label: 'Technical correctness', weight: 0.2, score: Math.max(0, Math.round(score * 10) / 10), source: 'measured', notes: checks.filter((c) => !c.passed).map((c) => c.label) };
   const pending = DIMENSIONS.filter((d) => d.key !== 'technical').map<QualityDimension>((d) => ({ key: d.key, label: d.label, weight: d.weight, score: null, source: 'pending', notes: [] }));
@@ -147,6 +159,9 @@ export async function evaluateTechnical(file: string, opts: Pick<EvaluateOptions
     evaluatedAt: new Date().toISOString(),
   };
 }
+
+/** Failed blocking checks of one evaluation, as readable reasons. */
+export const releaseBlockersOf = (evaluation: Evaluation | undefined) => (evaluation?.checks ?? []).filter((c) => c.blocking && !c.passed).map((c) => `${c.label}: ${c.detail}`);
 
 /** Recomputes the overall weighted score from whatever dimensions are scored. */
 export function summarise(evaluation: Evaluation): Evaluation {

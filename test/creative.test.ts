@@ -185,11 +185,11 @@ test('scenes are fitted to their narration: sped up to a cap, then trimmed', asy
   const { fitScene } = await import('../src/post.ts');
   assert.deepEqual(fitScene(10, undefined), { duration: 10, speed: 1 }, 'no narration: untouched');
   assert.deepEqual(fitScene(5, 8), { duration: 8.7, speed: 1 }, 'short footage is held on the last frame until the line ends');
-  assert.equal(fitScene(16.8, 8).speed, 1.93, 'a long scene is sped up to fit its line');
-  assert.equal(fitScene(16.8, 8).duration, 8.7, 'to about the length of its line');
-  assert.ok(fitScene(16.8, 8).duration <= 9.7, 'and lasts about as long as the line');
-  assert.equal(fitScene(30, 2).speed, 2.5, 'speed is capped');
-  assert.ok(fitScene(30, 2).duration <= 2 + 0.7 + 1 + 0.04, 'anything beyond the line plus slack is trimmed');
+  assert.equal(fitScene(16.8, 8).speed, 1.5, 'a long scene is sped up only to the cap (storyboards are sized before recording)');
+  assert.equal(fitScene(16.8, 8).duration, 9.3, 'then trimmed to the line plus a short slack');
+  assert.equal(fitScene(10, 8).speed, 1.15, 'a scene recorded just past its line needs only a nudge');
+  assert.equal(fitScene(30, 2).speed, 1.5, 'speed is capped');
+  assert.ok(fitScene(30, 2).duration <= 2 + 0.7 + 0.6 + 0.04, 'anything beyond the line plus slack is trimmed');
 });
 
 test('caption times follow the pauses that were removed', async () => {

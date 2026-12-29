@@ -5,6 +5,7 @@ import { DEFAULTS } from './config.ts';
 import { captionFor, dismissBannersInPage, pageInfoInPage, smoothScrollToInPage, maxScroll } from './discover.ts';
 import { CURSOR_INIT_SCRIPT, cursorClick, cursorHide, cursorMoveTo, locateTargetInPage, unsafeReason } from './director.ts';
 import { contextOptions, dismissOverlays, guardContext, keyOf, settle, sleep, triggerLazyContent } from './browser.ts';
+import { normalizeUrl } from './guard.ts';
 import type { CaptureInput, DeviceProfile, PageRecord, ProgressEvent, Scene, SceneRecord } from './types.ts';
 
 export interface RawRecording {
@@ -137,11 +138,14 @@ export async function recordScenes(
   onProgress: (e: ProgressEvent) => void,
   progressRange: [number, number],
   signal?: AbortSignal,
+  /** Pages the explorer discovered; `navigate` steps may only go to these. */
+  knownUrls?: string[],
 ): Promise<RawRecording> {
   const recording = await openRecording(browser, profile, input, true, outDir);
   const { page, startedAt } = recording;
   const records: SceneRecord[] = [];
   const entry = new URL(scenes[0]?.url ?? input.url);
+  const recordingUrls = knownUrls ? new Set(knownUrls.map(keyOf)) : undefined;
   let shots: { hero: string; full: string } | undefined;
 
   for (const [index, scene] of scenes.entries()) {
@@ -184,6 +188,21 @@ export async function recordScenes(
           await page.keyboard.press(step.key);
           continue;
         }
+        if (step.action === 'navigate') {
+          // Only discovered pages of the same site reach here (the validator saw to it); re-check the guard anyway.
+          const target = normalizeUrl(step.url);
+          if (keyOf(target.href) === keyOf(page.url())) continue;
+          if (target.origin !== entry.origin || (recordingUrls && !recordingUrls.has(keyOf(target.href)))) {
+            problems.push(`skipped navigation to ${step.url} (not a discovered page of this site)`);
+            continue;
+          }
+          await page.evaluate(cursorHide);
+          await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: DEFAULTS.navigationTimeoutMs });
+          await settle(page);
+          await dismissOverlays(page);
+          if (step.ms) await sleep(Math.min(8_000, Math.max(500, step.ms)));
+          continue;
+        }
         const located = await page.evaluate(locateTargetInPage, step.target);
         if (!located.found) {
           problems.push(`could not find "${step.label}"`);
@@ -204,10 +223,28 @@ export async function recordScenes(
         await page.evaluate(cursorMoveTo, { x: pos.x, y: pos.y, ms: 520 });
         await sleep(200);
         await page.mouse.move(pos.x, pos.y);
+        if (step.action === 'hover') {
+          await sleep(Math.min(5_000, Math.max(400, step.ms ?? 1200)));
+          continue;
+        }
         await page.evaluate(cursorClick);
         await page.mouse.click(pos.x, pos.y);
         if (!focus) focus = { x: Math.round(pos.x), y: Math.round(pos.y), at: Math.round(((Date.now() - startedAt) / 1000 - actionStart) * 10) / 10 };
-        if (step.action === 'type') await page.keyboard.type(step.text, { delay: 60 });
+        if (step.action === 'type' || step.action === 'search') {
+          // Typing is limited to search boxes the plan validator approved; a field that turns out to be something else is left alone.
+          const field = await page.evaluate(() => {
+            const el = document.activeElement as HTMLInputElement | null;
+            return el ? { type: (el.type || el.tagName).toLowerCase(), name: el.name || el.id || el.placeholder || '' } : null;
+          });
+          const searchable = field && (field.type === 'search' || /search|query|q\b|بحث/i.test(field.name));
+          if (searchable) await page.keyboard.type(step.text, { delay: 60 });
+          else problems.push(`did not type into "${step.label}" (not a search field)`);
+          if (step.action === 'search' && searchable) {
+            await page.keyboard.press('Enter');
+            await sleep(1_800);
+            await dismissOverlays(page);
+          }
+        }
         await sleep(650);
       }
       // Hold so the result can be seen; if narration is longer than the actions, wait for it to finish.

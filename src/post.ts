@@ -8,10 +8,11 @@ const DIP = 0.35;
 /** Silence before the voice starts in each scene, and after it ends before the cut. */
 const AUDIO_LEAD = 0.3;
 const AUDIO_TAIL = 0.4;
-/** Footage is never played faster than this, even when a scene was recorded much longer than its line. */
-const MAX_SPEED = 2.5;
+/** Footage is never played faster than this, even when a scene was recorded much longer than its line.
+ *  Storyboards are sized to the target before recording (see timeline.ts), so a higher cap is not needed. */
+export const MAX_SPEED = 1.5;
 /** A scene may run this much longer than its narration before the rest is trimmed. */
-const FIT_SLACK = 1.0;
+export const FIT_SLACK = 0.6;
 const TITLE_SECONDS: Record<CreativeMode, number> = { professional: 2.8, story: 2.2, viral: 0 };
 const OUTRO_SECONDS: Record<CreativeMode, number> = { professional: 2.4, story: 2.4, viral: 1.8 };
 const FPS = 25;

@@ -73,4 +73,28 @@ the quarantine ran or to any path that created a job without an owner.
 
 ## 5. Live verification — AFTER deploying the fix
 
-(filled in after the deploy; see the end of this file)
+Deployed as `60670fec` on `main`: Railway deployment `SUCCESS` at 2026-12-29 20:03 UTC (image built from `worker/Dockerfile`), Vercel picked up the same commit. The probes below were run against the live endpoints after that deployment.
+
+### 5.1 Forged client addresses are ignored
+
+| Probe | Request | Result (`/api/whoami`) | Verdict |
+| --- | --- | --- | --- |
+| A | direct Railway, `x-vercel-forwarded-for: 8.8.4.4`, `x-forwarded-for: 1.1.1.1`, `x-real-ip: 9.9.9.9` (×4, 2026-12-29 21:58 UTC) | `client` = `hop` = `79.127.228.18` / `.17` (the address Railway's edge reports for the caller), `claimed: "8.8.4.4"`, `proxy: "untrusted"` | forged claim recorded as a claim, **never charged** |
+| B | via Vercel, same forged headers (×3) | `client` = `hop` = `79.127.178.82` (Vercel's egress), `claimed` = `8.212.10.159` / `47.57.242.119` / `47.57.232.232` (the true client addresses Vercel wrote), `proxy: "untrusted"` | Vercel overwrites `x-vercel-forwarded-for` with the true client; the forged value never reaches the worker |
+| C | 13 authenticated job creations, direct Railway, each with a different forged `x-vercel-forwarded-for` (`192.0.2.x`) | every audit line: `proxy: "untrusted"`, `ip` fingerprint = one of the two real egress addresses only; **0** of the 13 forged values appear as a recorded `ip`; the 13th request was refused `429` by the `owner:<hash>` bucket (the sandbox's egress address changes between connections, so the per-address bucket did not fill) | the budget is paid by the real address and the owner, not by a forged one |
+| D | anonymous `GET /api/jobs` (direct and via Vercel) | `{ "jobs": [] }` | nothing is listed without a token |
+
+`headersTrusted: true` in these outputs means only that Railway's own `x-forwarded-for` is used for the hop address — which Railway overwrites — not that a caller-supplied claim is believed.
+
+### 5.2 What is live now, and what waits for the Stage 2 deploy
+
+- `RAWI_PROXY_CIDRS=79.127.178.0/24` is set on the Railway service. The deployed `60670fe` worker does not read it yet, so requests via Vercel are charged to Vercel's egress address (probe B: `79.127.178.82`) and share its hourly bucket until the Stage 2 worker is deployed. After that deploy the same probe is expected to show `proxy: "trusted"`, `via: "range"`, with `client` = the true address; this will be re-run and recorded below.
+- `RAWI_TRUSTED_PROXY_IPS` was removed: Vercel's egress moved between `79.127.178.81` and `.82` within minutes, so an exact allowlist would silently stop matching.
+
+### 5.3 Residual risk (unchanged by the fix)
+
+The `/24` is a CDN77 anycast block used by Vercel's edge. A caller that appears from inside that block could still have a claim honoured. The complete mitigation is the shared-secret mode: `RAWI_PROXY_KEY` on Railway and a Vercel rewrite that injects `x-rawi-proxy` from an environment variable (`vercel.json` `routes` + `transforms`). It needs a Vercel environment variable, which is a manual step for the project owner; the code for both ends is in this sprint and covered by the regression tests (`test/server.test.ts`: secret, allowlist and range modes).
+
+## 6. Stage 2 live verification
+
+Pending — recorded in `docs/sprint-2.1/VERIFICATION.md` once the Stage 2 worker is deployed: `proxy`/`via` through Vercel with `RAWI_PROXY_CIDRS` in effect, the `director` and `analysis` fields of `/api/config`, and one complete live workflow.

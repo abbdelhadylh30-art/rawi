@@ -1,6 +1,6 @@
 import { chromium, type Browser } from 'playwright';
 import { mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DEVICES, DEFAULTS, LIMITS } from './config.ts';
 import { collectEvidenceInPage, collectLinksInPage, pageInfoInPage, rankLinks, captionFor, siteNameFor } from './discover.ts';
@@ -11,8 +11,13 @@ import { recordPages, recordScenes } from './record.ts';
 import { assembleVideo, extractSocialCard, renderVideoOverlays, type SegmentSpec, type VideoStyle } from './post.ts';
 import { narrate, PERFORMANCE_BY_MODE, type Voice, resolveVoice } from './narrate.ts';
 import { writeScript, type PageEvidence } from './creative/index.ts';
-import { evaluateTechnical } from './creative/evaluate.ts';
+import { evaluateTechnical, releaseBlockersOf } from './creative/evaluate.ts';
 import { openingLine } from './creative/rules.ts';
+import { actionSeconds, fitTimeline, stretchScene, tightenScene, type Timeline } from './timeline.ts';
+import { AnalysisStore, copyShotsInto } from './intelligence/index.ts';
+import { scriptBlockers } from './creative/ground.ts';
+import { knownUrlsOf } from './ai/director.ts';
+import type { WebsiteAnalysis } from './intelligence/types.ts';
 import type { CaptionCue, CaptureInput, CreativeOptions, DeviceName, DeviceResult, Evaluation, JobMetrics, NarrationLang, PageRecord, Plan, ProgressEvent, QualityIssue, RunManifest, Scene, SceneRecord, Script } from './types.ts';
 
 export { UrlGuardError };
@@ -36,7 +41,9 @@ export function normalizeInput(input: Partial<CaptureInput>): CaptureInput {
     devices: devices.length ? Array.from(new Set(devices)) : ['desktop'],
     maxPages: Math.min(LIMITS.maxPages, Math.max(LIMITS.minPages, Math.round(Number(input.maxPages) || DEFAULTS.maxPages))),
     allowPrivate: Boolean(input.allowPrivate),
-    mode: input.mode === 'directed' ? 'directed' : 'scroll',
+    mode: input.mode === 'directed' || input.mode === 'analyze' ? input.mode : 'scroll',
+    director: input.director === 'ai' ? 'ai' : input.director === 'rules' ? 'rules' : undefined,
+    refreshAnalysis: Boolean(input.refreshAnalysis),
     narration,
     voice: input.voice?.trim() || undefined,
     tts: input.tts === 'azure' || input.tts === 'elevenlabs' ? input.tts : undefined,
@@ -131,7 +138,7 @@ export function scenesWithScript(plan: Plan, input: CaptureInput, script?: Scrip
 }
 
 /** Turns scenes into video segments; holds are stretched to fit the narration. */
-function sceneSegments(scenes: SceneRecord[], script: Script | undefined, lang: NarrationLang): SegmentSpec[] {
+function sceneSegments(scenes: SceneRecord[], script: Script | undefined, lang: NarrationLang, fillSec: Record<string, number> = {}): SegmentSpec[] {
   return scenes
     .filter((s) => typeof s.actionStart === 'number' && typeof s.actionEnd === 'number')
     .map((s, i) => {
@@ -146,9 +153,41 @@ function sceneSegments(scenes: SceneRecord[], script: Script | undefined, lang: 
         focus: s.focus,
         narrationFile: s.narrationFile,
         narrationDuration: s.narrationDuration,
-        minDuration: s.narrationDuration ? s.narrationDuration + 0.6 : undefined,
+        // Spoken line plus its padding, held longer when the timeline needs to fill the target.
+        minDuration: s.narrationDuration ? s.narrationDuration + 0.6 + (fillSec[s.id] ?? 0) : undefined,
       };
     });
+}
+
+/** The scene priority the timeline uses to decide what to drop first when time is short. */
+const KIND_PRIORITY: Record<Scene['kind'], number> = { intro: 10, journey: 9, listing: 8, feature: 7, detail: 6, toggle: 6, theme: 5, tabs: 5, language: 4, tour: 3, navigate: 3, gallery: 2, search: 2, custom: 1 };
+
+/** Sizes the narrated storyboard to the target once the real clip lengths are known, and trims scenes whose actions outrun their lines. */
+export function applyTimeline(narrated: NarratedScene[], script: Script | undefined, input: CaptureInput): { scenes: NarratedScene[]; script?: Script; timeline?: Timeline } {
+  if (!narrated.length || input.narration === 'none' || !input.creative) return { scenes: narrated, script };
+  const mode = input.creative.mode;
+  const timeline = fitTimeline(
+    narrated.map((s) => ({ id: s.id, priority: s.rationale?.priority ?? KIND_PRIORITY[s.kind] ?? 1, narrationSec: s.narrationDuration ?? 0, actionSec: actionSeconds(s) })),
+    { mode, targetSec: input.creative.duration },
+  );
+  const kept = narrated.filter((s) => timeline.keptIds.includes(s.id));
+  const scenes = kept.map((s) => {
+    if (s.narrationDuration && actionSeconds(s) > s.narrationDuration + 0.9) return tightenScene(s, s.narrationDuration);
+    // Fill becomes real footage: slower scrolls and a longer live hold rather than a frozen last frame.
+    const fill = timeline.fillSec[s.id] ?? 0;
+    return fill > 0 ? stretchScene(s, (s.narrationDuration ?? 0) + 0.6 + fill) : s;
+  });
+  const dropped = narrated.length - kept.length;
+  const notes = dropped ? [`${dropped} scene${dropped === 1 ? '' : 's'} left out so the video meets the ${input.creative.duration}s target: ${narrated.filter((s) => timeline.droppedIds.includes(s.id)).map((s) => `“${s.title}”`).join(', ')}.`] : [];
+  const tightened = kept.filter((s) => s.narrationDuration && actionSeconds(s) > s.narrationDuration + 0.9).length;
+  if (tightened) notes.push(`${tightened} scene${tightened === 1 ? '' : 's'} had waits shortened so their footage plays at normal speed.`);
+  const stretched = kept.filter((s) => (timeline.fillSec[s.id] ?? 0) > 0).length;
+  if (stretched) notes.push(`${stretched} scene${stretched === 1 ? ' was' : 's were'} played longer than their lines (slower scrolls and longer holds) so the video reaches the ${input.creative.duration}s target.`);
+  return {
+    scenes,
+    timeline,
+    script: script ? { ...script, scenes: script.scenes.filter((s) => timeline.keptIds.includes(s.id)), warnings: [...script.warnings.filter((w) => !/left out to respect/.test(w)), ...notes] } : script,
+  };
 }
 
 function pageSegments(pages: PageRecord[]): SegmentSpec[] {
@@ -230,6 +269,9 @@ export interface CaptureOptions {
   script?: Script;
   /** Aborts recording between scenes when the runner gives up on the job. */
   signal?: AbortSignal;
+  /** The website map the plan was directed from: `navigate` steps may only go to its discovered pages,
+   *  and its screenshots are kept in the run folder next to the footage. */
+  analysis?: WebsiteAnalysis;
 }
 
 export async function captureSite(rawInput: CaptureInput, options: CaptureOptions): Promise<RunManifest> {
@@ -251,12 +293,20 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
     const site = await readSite(browser, entry, input, onProgress);
     const directed = input.mode === 'directed';
     const plan = directed ? (options.plan ?? site.plan) : undefined;
-    const script = options.script ?? (plan ? await writeScriptFor(site, input, entry.href) : undefined);
+    let script = options.script ?? (plan ? await writeScriptFor(site, input, entry.href) : undefined);
     const scenes = plan ? scenesWithScript(plan, input, script, input.sceneIds) : [];
     const captureStarted = Date.now();
-    const narrated = directed ? await synthesizeScenes(scenes, input, join(outDir, 'narration'), onProgress) : [];
-    const narrationErrors = narrated.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);
+    const knownUrls = options.analysis ? knownUrlsOf(options.analysis) : [];
+    const narratedAll = directed ? await synthesizeScenes(scenes, input, join(outDir, 'narration'), onProgress) : [];
+    const narrationErrors = narratedAll.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);
     if (narrationErrors.length) warnings.push(`Narration unavailable: ${narrationErrors[0]}`);
+    // With the real clip lengths known, size the storyboard to the target before anything is recorded.
+    const sized = applyTimeline(narratedAll, script, input);
+    const narrated = sized.scenes;
+    script = sized.script ?? script;
+    const timeline = sized.timeline;
+    if (timeline?.droppedIds.length) warnings.push(`${timeline.droppedIds.length} scene${timeline.droppedIds.length === 1 ? '' : 's'} left out to meet the ${input.creative?.duration}s target.`);
+    if (timeline && !timeline.withinTolerance) warnings.push(`The ${input.creative?.duration}s target cannot be met exactly: about ${timeline.projectedSec}s expected.`);
     const spokenLang: 'en' | 'ar' = input.narration === 'ar' ? 'ar' : 'en';
     const narrationChars = directed && input.narration !== 'none' ? narrated.reduce((a, s) => a + s.narration[spokenLang].length, 0) : 0;
     const narrationProvider = directed && input.narration !== 'none' ? resolveVoice(input.narration, input.voice).provider : undefined;
@@ -279,14 +329,14 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
       try {
         onProgress({ stage: `record:${name}`, message: `Opening the ${profile.label.toLowerCase()} browser…`, progress: from });
         const raw = directed
-          ? await recordScenes(browser as Browser, profile, narrated, deviceDir, input, onProgress, [from, from + share * 0.7], options.signal)
+          ? await recordScenes(browser as Browser, profile, narrated, deviceDir, input, onProgress, [from, from + share * 0.7], options.signal, knownUrls)
           : await recordPages(browser as Browser, profile, site.pages, deviceDir, input, onProgress, [from, from + share * 0.65], options.signal);
         pages = raw.pages;
         scenesOut = raw.scenes;
         shots = raw.shots;
         options.signal?.throwIfAborted();
         onProgress({ stage: `edit:${name}`, message: `Editing the ${profile.label.toLowerCase()} walkthrough…`, progress: from + share * 0.7 });
-        const segments = directed ? sceneSegments(scenesOut, script, input.narration) : pageSegments(pages);
+        const segments = directed ? sceneSegments(scenesOut, script, input.narration, timeline?.fillSec) : pageSegments(pages);
         const overlays = await renderVideoOverlays(browser as Browser, {
           rawVideoPath: raw.videoPath,
           profile,
@@ -311,7 +361,7 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
           onProgress: (p) => onProgress({ stage: `edit:${name}`, message: p.message, progress: from + share * (0.7 + 0.28 * p.progress) }),
         }, overlays);
         onProgress({ stage: `edit:${name}`, message: 'Checking the rendered video…', progress: from + share * 0.98 });
-        const evaluation: Evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: input.narration !== 'none', script });
+        const evaluation: Evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: input.narration !== 'none', script, targetSec: directed ? input.creative?.duration : undefined });
         const firstOk = directed ? (shots ? { screenshots: shots } : undefined) : pages.find((p) => !p.error && p.screenshots);
         const rel = (p?: string) => (p ? relative(outDir, p) : undefined);
         const result: DeviceResult = {
@@ -370,6 +420,7 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
       mode: directed ? 'directed' : 'scroll',
       narration: input.narration,
       script,
+      ...(timeline ? { timeline: { targetSec: timeline.targetSec, projectedSec: timeline.projectedSec, withinTolerance: timeline.withinTolerance, droppedSceneIds: timeline.droppedIds, fillSec: timeline.fillSec } } : {}),
       metrics: {
         captureMs: Date.now() - captureStarted,
         ...(narrationChars ? { narrationChars, narrationProvider } : {}),
@@ -377,12 +428,24 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
       },
     };
     manifest.quality = await qualityChecks(devices, outDir, site);
+    manifest.release = releaseOf(manifest);
+    // The run folder was wiped at the start; put the map's screenshots back so the storyboard keeps its thumbnails.
+    if (options.analysis) copyShotsInto(new AnalysisStore(dirname(dirname(resolve(outDir)))), options.analysis, outDir);
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
     onProgress({ stage: 'done', message: 'Done', progress: 1 });
     return manifest;
   } finally {
     await browser?.close().catch(() => {});
   }
+}
+
+/** Approval state of a finished capture: every blocking technical check on every device must pass. */
+export function releaseOf(manifest: RunManifest): NonNullable<RunManifest['release']> {
+  const blockers = Object.values(manifest.devices).flatMap((d) => (d.status === 'done' ? releaseBlockersOf(d.evaluation).map((b) => `${d.label}: ${b}`) : d.status === 'error' ? [`${d.label}: capture failed (${d.error ?? 'unknown'})`] : []));
+  // The gate judges the script as it was spoken, not the writer's notes: a warning that an ungrounded model
+  // line was replaced says the system worked, not that the cut carries an unsupported claim.
+  const ungrounded = manifest.script ? scriptBlockers(manifest.script, manifest.plan).map((b) => `Script: ${b}`) : [];
+  return { approved: blockers.length === 0 && ungrounded.length === 0, blockers: [...blockers, ...ungrounded], ...(manifest.release?.overridden ? { overridden: true } : {}) };
 }
 
 /** Re-edits a finished capture from its raw footage, e.g. with another narration language or an edited script. No re-recording. */
@@ -392,12 +455,18 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
   const manifest: RunManifest = JSON.parse(JSON.stringify(previous));
   const narration: NarrationLang = options.rerender.narration;
   const merged: CaptureInput = { ...normalizeInput({ ...previousInput(previous, input), narration }), ...(input.creative ? { creative: normalizeInput({ creative: input.creative }).creative } : {}) };
-  const script = options.rerender.script ?? previous.script;
+  let script = options.rerender.script ?? previous.script;
   let browser: Browser | null = await chromium.launch();
   try {
     const approved = new Set((Object.values(previous.devices)[0]?.scenes ?? []).map((s) => s.id));
     const scenes = scenesWithScript({ version: 1, scenes: previous.plan?.scenes ?? [], notes: [], skipped: [] }, merged, script, Array.from(approved));
-    const narrated = await synthesizeScenes(scenes, merged, join(runDir, 'narration'), (e) => onProgress({ ...e, progress: 0.05 + e.progress * 0.5 }));
+    const narratedAll = await synthesizeScenes(scenes, merged, join(runDir, 'narration'), (e) => onProgress({ ...e, progress: 0.05 + e.progress * 0.5 }));
+    const sized = applyTimeline(narratedAll, script ?? undefined, merged);
+    const narrated = sized.scenes;
+    script = sized.script ?? script;
+    const timeline = sized.timeline;
+    if (script) manifest.script = script;
+    if (timeline) manifest.timeline = { targetSec: timeline.targetSec, projectedSec: timeline.projectedSec, withinTolerance: timeline.withinTolerance, droppedSceneIds: timeline.droppedIds, fillSec: timeline.fillSec };
     const byId = new Map(narrated.map((s) => [s.id, s]));
     const names = Object.keys(previous.devices) as DeviceName[];
     for (const [i, name] of names.entries()) {
@@ -414,7 +483,7 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
       const overlays = await renderVideoOverlays(browser as Browser, {
         rawVideoPath: join(runDir, 'raw', `${name}.webm`),
         profile,
-        segments: sceneSegments(scenesOut, script, narration),
+        segments: sceneSegments(scenesOut, script, narration, timeline?.fillSec),
         site: { name: previous.siteName, url: previous.url.replace(/\/$/, ''), hostname: new URL(previous.url).hostname, accent: previous.accent },
         outDir: deviceDir,
         vertical: Boolean(before.files.vertical),
@@ -425,7 +494,7 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
       const video = await assembleVideo({
         rawVideoPath: join(runDir, 'raw', `${name}.webm`),
         profile,
-        segments: sceneSegments(scenesOut, script, narration),
+        segments: sceneSegments(scenesOut, script, narration, timeline?.fillSec),
         site: { name: previous.siteName, url: previous.url.replace(/\/$/, ''), hostname: new URL(previous.url).hostname, accent: previous.accent },
         outDir: deviceDir,
         vertical: Boolean(before.files.vertical),
@@ -433,7 +502,7 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
         onProgress: (p) => onProgress({ stage: `edit:${name}`, message: p.message, progress: 0.1 + (0.9 * (i + p.progress)) / names.length }),
       }, overlays);
       if (names[i + 1]) browser = await chromium.launch();
-      const evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: narration !== 'none', script });
+      const evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: narration !== 'none', script, targetSec: merged.creative?.duration });
       const rel = (p?: string) => (p ? relative(runDir, p) : undefined);
       manifest.devices[name] = {
         ...before,
@@ -451,8 +520,10 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
     manifest.metrics = { ...m, ...(narration !== 'none' ? { narrationChars: narrated.reduce((a, s) => a + s.narration[spokenLang].length, 0), narrationProvider: resolveVoice(narration, merged.voice).provider } : { narrationChars: 0 }) };
     manifest.finishedAt = new Date().toISOString();
     manifest.warnings = [];
+    if (timeline?.droppedIds.length) manifest.warnings.push(`${timeline.droppedIds.length} scene${timeline.droppedIds.length === 1 ? '' : 's'} left out to meet the ${timeline.targetSec}s target.`);
     const errors = narrated.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);
     if (errors.length) manifest.warnings.push(`Narration unavailable: ${errors[0]}`);
+    manifest.release = releaseOf(manifest);
     writeFileSync(join(runDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
     onProgress({ stage: 'done', message: 'Done', progress: 1 });
     return manifest;
@@ -462,7 +533,7 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
 }
 
 function previousInput(previous: RunManifest, input: Partial<CaptureInput>): Partial<CaptureInput> {
-  return { url: previous.url, narration: input.narration ?? previous.narration, voice: input.voice, tts: input.tts };
+  return { url: previous.url, narration: input.narration ?? previous.narration, voice: input.voice, tts: input.tts, ...(previous.script ? { creative: { ...(DEFAULT_CREATIVE ?? {}), mode: previous.script.mode, duration: previous.script.duration, platform: previous.script.platform } } : {}) };
 }
 
 export function loadManifest(runDir: string): RunManifest {
