@@ -6,5 +6,6 @@
       "source": "/api/:path*",
       "destination": "https://rawi-worker.up.railway.app/api/:path*"
     }
-  ]
+  ],
+  "outputDirectory": "."
 }
