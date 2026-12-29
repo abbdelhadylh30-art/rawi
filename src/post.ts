@@ -227,36 +227,87 @@ const ease = (u: string) => `((${u})*(${u})*(3-2*(${u})))`;
 const zoomExpr = (zin: number, zout: number, amount: number) =>
   `1+${amount}*${ease(`clip((t-${zin.toFixed(3)})/0.7,0,1)`)}*(1-${ease(`clip((t-${zout.toFixed(3)})/0.6,0,1)`)})`;
 
-export async function produceVideo(browser: Browser, opts: ProduceOptions): Promise<ProducedVideo> {
+export interface OverlayAssets {
+  segments: Array<{ start: number; recorded: number; duration: number; speed: number; kicker?: string; captions?: CaptionCue[]; sub: string; caption: string; focus?: { x: number; y: number; at: number }; narrationFile?: string; minDuration?: number }>;
+  titleSeconds: number;
+  outroSeconds: number;
+  titlePng?: string;
+  outroPng: string;
+  kickers: string[];
+  cuePngs: string[][];
+}
+
+/** Renders every overlay bitmap (cards, scene labels, subtitle cues). The browser is closed before any ffmpeg work so the two never share the container's memory. */
+export async function renderVideoOverlays(browser: Browser, opts: ProduceOptions): Promise<OverlayAssets> {
   const { profile, site, outDir } = opts;
   const style: VideoStyle = { mode: 'professional', captionStyle: 'subtitle', transition: 'cut', ...opts.style };
   const w = profile.video.width;
   const h = profile.video.height;
-  const onProgress = opts.onProgress ?? (() => {});
   const raw = await probe(opts.rawVideoPath);
   const leadIn = 0.15;
 
   const segments = opts.segments
-    .map((s) => {
-      const start = Math.max(0, s.start - leadIn);
-      const end = Math.min(raw.duration, s.end - leadIn);
+    .map((seg) => {
+      const start = Math.max(0, seg.start - leadIn);
+      const end = Math.min(raw.duration, seg.end - leadIn);
       const recorded = Math.max(0, Math.round((end - start) * FPS) / FPS);
-      const fit = fitScene(recorded, s.narrationDuration);
-      const duration = Math.max(fit.duration, Math.round((s.minDuration ?? 0) * FPS) / FPS);
-      return { ...s, start, recorded, duration, speed: fit.speed };
+      const fit = fitScene(recorded, seg.narrationDuration);
+      const duration = Math.max(fit.duration, Math.round((seg.minDuration ?? 0) * FPS) / FPS);
+      return { ...seg, start, recorded, duration, speed: fit.speed };
     })
-    .filter((s) => s.duration >= 1.5);
+    .filter((seg) => seg.duration >= 1.5);
   if (!segments.length) throw new Error('Nothing usable was recorded.');
 
   const label = `${profile.label} walkthrough`;
   const titleSeconds = style.mode === 'viral' && style.openingText ? 0 : TITLE_SECONDS[style.mode];
   const outroSeconds = OUTRO_SECONDS[style.mode];
+  const workDir = join(outDir, '.clips');
+  mkdirSync(workDir, { recursive: true });
+  const assets: OverlayAssets = { segments, titleSeconds, outroSeconds, outroPng: '', kickers: [], cuePngs: [] };
+
+  if (titleSeconds > 0) {
+    const titlePng = join(outDir, '.title.png');
+    await renderHtml(browser, titlePng, w, h, cardHtml(site, w, h, 'title', { label, pages: segments.length }), false);
+    assets.titlePng = titlePng;
+  }
+  const outroPng = join(outDir, '.outro.png');
+  await renderHtml(browser, outroPng, w, h, cardHtml(site, w, h, style.ctaText && style.mode === 'viral' ? 'cta' : 'outro', { label: style.ctaText && style.mode === 'viral' ? 'Your turn' : 'Directed by Rawi', pages: segments.length, text: style.ctaText }), false);
+  assets.outroPng = outroPng;
+
+  for (const [i, seg] of segments.entries()) {
+    const kickerPng = join(outDir, `.kicker-${i}.png`);
+    const kicker = (seg.kicker || seg.caption || site.hostname).slice(0, 60);
+    await renderHtml(browser, kickerPng, w, h, kickerHtml(w, h, style.captionStyle === 'none' ? '' : kicker, style.captionStyle === 'none' ? '' : seg.sub, site.accent), true);
+    assets.kickers.push(kickerPng);
+    const cues: string[] = [];
+    if (style.captionStyle === 'subtitle') {
+      for (const [c, cue] of (seg.captions ?? []).slice(0, 6).entries()) {
+        const cuePng = join(outDir, `.cue-${i}-${c}.png`);
+        await renderHtml(browser, cuePng, w, h, subtitleHtml(w, h, cue.text), true);
+        cues.push(cuePng);
+      }
+    }
+    assets.cuePngs.push(cues);
+  }
+  return assets;
+}
+
+/** Joins the pre-rendered overlays with the raw footage and the narration track. Pure ffmpeg: no browser open. */
+export async function assembleVideo(opts: ProduceOptions, assets: OverlayAssets): Promise<ProducedVideo> {
+  const { profile, site, outDir } = opts;
+  const style: VideoStyle = { mode: 'professional', captionStyle: 'subtitle', transition: 'cut', ...opts.style };
+  const w = profile.video.width;
+  const h = profile.video.height;
+  const onProgress = opts.onProgress ?? (() => {});
+  const segments = assets.segments;
+  const titleSeconds = assets.titleSeconds;
+  const outroSeconds = assets.outroSeconds;
+  const label = `${profile.label} walkthrough`;
   const clips: string[] = [];
-  const cleanup: string[] = [];
+  const cleanup: string[] = [...(assets.titlePng ? [assets.titlePng] : []), assets.outroPng, ...assets.kickers, ...assets.cuePngs.flat()];
   const workDir = join(outDir, '.clips');
   mkdirSync(workDir, { recursive: true });
 
-  // Each clip is rendered on its own so memory stays flat no matter how many scenes there are.
   const renderClip = async (file: string, duration: number, vf: string, inputs: string[]) => {
     let lastReport = 0;
     await run('ffmpeg', [
@@ -281,18 +332,10 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
   let done = 0;
   const weight = (d: number) => d / total;
   const report = (p: number, message: string) => onProgress({ progress: Math.min(0.99, done + p), message });
-  const pages = segments.length;
-
-  const outroPng = join(outDir, '.outro.png');
-  cleanup.push(outroPng);
-
-  // Title card with a slow push-in. The viral cut skips it: the opening line plays over the product itself.
   let offset = 0;
   const chapters: Chapter[] = [];
-  if (titleSeconds > 0) {
-    const titlePng = join(outDir, '.title.png');
-    cleanup.push(titlePng);
-    await renderHtml(browser, titlePng, w, h, cardHtml(site, w, h, 'title', { label, pages }), false);
+
+  if (titleSeconds > 0 && assets.titlePng) {
     const zoom = 0.035;
     const onTitle = (p: { progress: number; message: string }) => report(weight(titleSeconds) * p.progress, p.message);
     const savedProgress = onProgress;
@@ -301,7 +344,7 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
       join(workDir, '00-title.mp4'),
       titleSeconds,
       `[0:v]scale=w='trunc(iw*(1+${zoom}*t/${titleSeconds}))':h='trunc(ih*(1+${zoom}*t/${titleSeconds}))':eval=frame,crop='trunc(iw/2)*2':'trunc(ih/2)*2',scale=${w}:${h}:flags=lanczos,fps=${FPS},format=yuv420p${cardDips(titleSeconds)}[v]`,
-      ['-loop', '1', '-framerate', String(FPS), '-t', String(titleSeconds), '-i', titlePng],
+      ['-loop', '1', '-framerate', String(FPS), '-t', String(titleSeconds), '-i', assets.titlePng],
     );
     onProgressOverride(savedProgress);
     done += weight(titleSeconds);
@@ -322,23 +365,14 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
     }
     bg += `,fps=${FPS},format=yuv420p[bg0]`;
 
-    // Overlays: one kicker naming the cut, then each subtitle cue in its own time window.
     const overlays: Array<{ png: string; enable: string }> = [];
     const inputs = ['-ss', seg.start.toFixed(3), '-i', opts.rawVideoPath];
     if (style.captionStyle !== 'none') {
-      const kicker = (seg.kicker || seg.caption || site.hostname).slice(0, 60);
-      const kickerPng = join(outDir, `.kicker-${i}.png`);
-      await renderHtml(browser, kickerPng, w, h, kickerHtml(w, h, kicker, seg.sub, site.accent), true);
-      cleanup.push(kickerPng);
-      overlays.push({ png: kickerPng, enable: `between(t,0.45,${Math.max(1.2, Math.min(3.8, seg.duration - 0.5)).toFixed(2)})` });
+      overlays.push({ png: assets.kickers[i], enable: `between(t,0.45,${Math.max(1.2, Math.min(3.8, seg.duration - 0.5)).toFixed(2)})` });
       if (style.captionStyle === 'subtitle') {
-        const cues = (seg.captions ?? []).slice(0, 6);
-        for (const [c, cue] of cues.entries()) {
-          const cuePng = join(outDir, `.cue-${i}-${c}.png`);
-          await renderHtml(browser, cuePng, w, h, subtitleHtml(w, h, cue.text), true);
-          cleanup.push(cuePng);
+        for (const [c, cue] of (seg.captions ?? []).slice(0, 6).entries()) {
           const from = AUDIO_LEAD + cue.start;
-          overlays.push({ png: cuePng, enable: `between(t,${from.toFixed(2)},${Math.min(seg.duration - 0.2, AUDIO_LEAD + cue.end).toFixed(2)})` });
+          overlays.push({ png: assets.cuePngs[i][c], enable: `between(t,${from.toFixed(2)},${Math.min(seg.duration - 0.2, AUDIO_LEAD + cue.end).toFixed(2)})` });
         }
       }
     }
@@ -360,15 +394,13 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
     offset += seg.duration;
   }
 
-  await renderHtml(browser, outroPng, w, h, cardHtml(site, w, h, style.ctaText && style.mode === 'viral' ? 'cta' : 'outro', { label: style.ctaText && style.mode === 'viral' ? 'Your turn' : 'Directed by Rawi', pages, text: style.ctaText }), false);
   await renderClip(
     join(workDir, `${String(segments.length + 1).padStart(2, '0')}-outro.mp4`),
     outroSeconds,
     `[0:v]fps=${FPS},scale=${w}:${h}:flags=lanczos,format=yuv420p,fade=t=in:st=0:d=0.4,fade=t=out:st=${(outroSeconds - DIP).toFixed(3)}:d=${DIP}[v]`,
-    ['-loop', '1', '-framerate', '1', '-t', String(Math.ceil(outroSeconds)), '-i', outroPng],
+    ['-loop', '1', '-framerate', '1', '-t', String(Math.ceil(outroSeconds)), '-i', assets.outroPng],
   );
 
-  // Join the clips without re-encoding, then lay the narration under them at a consistent loudness.
   const listFile = join(workDir, 'clips.txt');
   writeFileSync(listFile, clips.map((c) => `file '${c}'`).join('\n'));
   const silent = join(workDir, 'silent.mp4');
@@ -399,11 +431,16 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
       `[0:v]scale=-2:1660[fg]`,
       `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]`,
     ].join(';');
-    await run('ffmpeg', ['-hide_banner', '-y', '-loglevel', 'error', '-i', outFile, '-filter_complex', vf, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', vertical]);
+    await run('ffmpeg', ['-hide_banner', '-y', '-loglevel', 'error', '-threads', '2', '-filter_complex_threads', '2', '-i', outFile, '-filter_complex', vf, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', vertical]);
   }
   rmSync(workDir, { recursive: true, force: true });
   for (const f of cleanup) if (existsSync(f)) unlinkSync(f);
   return { file: outFile, poster, vertical, duration: final.duration, chapters };
+}
+
+export async function produceVideo(browser: Browser, opts: ProduceOptions): Promise<ProducedVideo> {
+  const assets = await renderVideoOverlays(browser, opts);
+  return assembleVideo(opts, assets);
 }
 
 /** 1200x630 Open Graph card cropped from the desktop hero screenshot. */

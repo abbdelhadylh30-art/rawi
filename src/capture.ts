@@ -8,7 +8,7 @@ import { assertSafeUrl, normalizeUrl, UrlGuardError } from './guard.ts';
 import { collectCandidatesInPage, buildPlan } from './director.ts';
 import { contextOptions, dismissOverlays, documentMetrics, guardContext, settle } from './browser.ts';
 import { recordPages, recordScenes } from './record.ts';
-import { produceVideo, extractSocialCard, type SegmentSpec, type VideoStyle } from './post.ts';
+import { assembleVideo, extractSocialCard, renderVideoOverlays, type SegmentSpec, type VideoStyle } from './post.ts';
 import { narrate, PERFORMANCE_BY_MODE, type Voice, resolveVoice } from './narrate.ts';
 import { writeScript, type PageEvidence } from './creative/index.ts';
 import { evaluateTechnical } from './creative/evaluate.ts';
@@ -246,7 +246,7 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
   const entry = normalizeUrl(input.url);
   await assertSafeUrl(entry, { allowPrivate: input.allowPrivate });
 
-  const browser = await chromium.launch();
+  let browser: Browser | null = await chromium.launch();
   try {
     const site = await readSite(browser, entry, input, onProgress);
     const directed = input.mode === 'directed';
@@ -277,15 +277,28 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
       try {
         onProgress({ stage: `record:${name}`, message: `Opening the ${profile.label.toLowerCase()} browser…`, progress: from });
         const raw = directed
-          ? await recordScenes(browser, profile, narrated, deviceDir, input, onProgress, [from, from + share * 0.7], options.signal)
-          : await recordPages(browser, profile, site.pages, deviceDir, input, onProgress, [from, from + share * 0.65], options.signal);
+          ? await recordScenes(browser as Browser, profile, narrated, deviceDir, input, onProgress, [from, from + share * 0.7], options.signal)
+          : await recordPages(browser as Browser, profile, site.pages, deviceDir, input, onProgress, [from, from + share * 0.65], options.signal);
         pages = raw.pages;
         scenesOut = raw.scenes;
         shots = raw.shots;
         options.signal?.throwIfAborted();
         onProgress({ stage: `edit:${name}`, message: `Editing the ${profile.label.toLowerCase()} walkthrough…`, progress: from + share * 0.7 });
         const segments = directed ? sceneSegments(scenesOut, script, input.narration) : pageSegments(pages);
-        const video = await produceVideo(browser, {
+        const overlays = await renderVideoOverlays(browser as Browser, {
+          rawVideoPath: raw.videoPath,
+          profile,
+          segments,
+          site: { name: siteName, url: entry.href.replace(/\/$/, ''), hostname: entry.hostname, accent: input.accent ?? DEFAULTS.accent },
+          outDir: deviceDir,
+          vertical: name === 'mobile' && input.vertical,
+          style: videoStyle(input, script),
+        });
+        // Chromium is closed before any ffmpeg work: rendering runs inside the container's
+        // remaining memory on its own.
+        await browser?.close().catch(() => {});
+        browser = null;
+        const video = await assembleVideo({
           rawVideoPath: raw.videoPath,
           profile,
           segments,
@@ -294,7 +307,7 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
           vertical: name === 'mobile' && input.vertical,
           style: videoStyle(input, script),
           onProgress: (p) => onProgress({ stage: `edit:${name}`, message: p.message, progress: from + share * (0.7 + 0.28 * p.progress) }),
-        });
+        }, overlays);
         onProgress({ stage: `edit:${name}`, message: 'Checking the rendered video…', progress: from + share * 0.98 });
         const evaluation: Evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: input.narration !== 'none', script });
         const firstOk = directed ? (shots ? { screenshots: shots } : undefined) : pages.find((p) => !p.error && p.screenshots);
@@ -320,6 +333,7 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
         if (failedChecks.length) warnings.push(`${profile.label}: ${failedChecks.map((c) => c.label).join(', ')} below target.`);
       } catch (err) {
         if (options.signal?.aborted) throw err;
+        if (!browser) browser = await chromium.launch();
         devices[name] = {
           name, label: profile.label, status: 'error', error: err instanceof Error ? err.message : String(err),
           width: profile.video.width, height: profile.video.height, files: {}, chapters: [], pages, scenes: scenesOut,
@@ -366,7 +380,7 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
     onProgress({ stage: 'done', message: 'Done', progress: 1 });
     return manifest;
   } finally {
-    await browser.close();
+    await browser?.close().catch(() => {});
   }
 }
 
@@ -378,7 +392,7 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
   const narration: NarrationLang = options.rerender.narration;
   const merged: CaptureInput = { ...normalizeInput({ ...previousInput(previous, input), narration }), ...(input.creative ? { creative: normalizeInput({ creative: input.creative }).creative } : {}) };
   const script = options.rerender.script ?? previous.script;
-  const browser = await chromium.launch();
+  let browser: Browser | null = await chromium.launch();
   try {
     const approved = new Set((Object.values(previous.devices)[0]?.scenes ?? []).map((s) => s.id));
     const scenes = scenesWithScript({ version: 1, scenes: previous.plan?.scenes ?? [], notes: [], skipped: [] }, merged, script, Array.from(approved));
@@ -396,7 +410,18 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
         const n = byId.get(s.id) as NarratedScene | undefined;
         return { ...s, narrationFile: n?.narrationFile, narrationDuration: n?.narrationDuration, captions: n?.captions };
       });
-      const video = await produceVideo(browser, {
+      const overlays = await renderVideoOverlays(browser as Browser, {
+        rawVideoPath: join(runDir, 'raw', `${name}.webm`),
+        profile,
+        segments: sceneSegments(scenesOut, script, narration),
+        site: { name: previous.siteName, url: previous.url.replace(/\/$/, ''), hostname: new URL(previous.url).hostname, accent: previous.accent },
+        outDir: deviceDir,
+        vertical: Boolean(before.files.vertical),
+        style: videoStyle(merged, script),
+      });
+      await browser?.close().catch(() => {});
+      browser = null;
+      const video = await assembleVideo({
         rawVideoPath: join(runDir, 'raw', `${name}.webm`),
         profile,
         segments: sceneSegments(scenesOut, script, narration),
@@ -405,7 +430,8 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
         vertical: Boolean(before.files.vertical),
         style: videoStyle(merged, script),
         onProgress: (p) => onProgress({ stage: `edit:${name}`, message: p.message, progress: 0.1 + (0.9 * (i + p.progress)) / names.length }),
-      });
+      }, overlays);
+      if (names[i + 1]) browser = await chromium.launch();
       const evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: narration !== 'none', script });
       const rel = (p?: string) => (p ? relative(runDir, p) : undefined);
       manifest.devices[name] = {
@@ -430,7 +456,7 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
     onProgress({ stage: 'done', message: 'Done', progress: 1 });
     return manifest;
   } finally {
-    await browser.close();
+    await browser?.close().catch(() => {});
   }
 }
 
