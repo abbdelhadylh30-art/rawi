@@ -2,6 +2,8 @@
 
 **Give it a website. Rawi explores it, directs a demo and narrates it — in English or Arabic.**
 
+**Live showcase:** <https://rawi.abdelhadygabriel.me> — the studio running a real capture of [abdelhadygabriel.me](https://abdelhadygabriel.me), recorded by Rawi itself.
+
 Rawi (راوي, "the narrator") is an AI director for websites. It opens a site in a real browser, works out which interactions are worth showing and safe to perform, shows you the plan, then records the scenes in a desktop and a mobile viewport with a cursor, camera zooms, captions and narration. You also get full-page screenshots of every page in both viewports.
 
 ```
