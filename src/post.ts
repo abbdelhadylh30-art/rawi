@@ -431,7 +431,9 @@ export async function assembleVideo(opts: ProduceOptions, assets: OverlayAssets)
       `[0:v]scale=-2:1660[fg]`,
       `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]`,
     ].join(';');
-    await run('ffmpeg', ['-hide_banner', '-y', '-loglevel', 'error', '-threads', '2', '-filter_complex_threads', '2', '-i', outFile, '-filter_complex', vf, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', vertical]);
+    // The 1080x1920 encode runs beside nothing else in a small container: bound x264's
+    // lookahead and reference buffers so the composite fits.
+    await run('ffmpeg', ['-hide_banner', '-y', '-loglevel', 'error', '-threads', '2', '-filter_complex_threads', '2', '-i', outFile, '-filter_complex', vf, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-x264-params', 'bframes=0:rc-lookahead=10:ref=1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', vertical]);
   }
   rmSync(workDir, { recursive: true, force: true });
   for (const f of cleanup) if (existsSync(f)) unlinkSync(f);
