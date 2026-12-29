@@ -98,6 +98,25 @@ For Azure set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`; for ElevenLabs set `
 - Authenticated areas are not supported yet.
 - Sites that block headless browsers will fail to load; the manifest records what failed.
 
+## Deploy
+
+The hosted product is two pieces, matching the architecture in `ARCHITECTURE.md`:
+
+- **Frontend on Vercel** (repo root): `index.html` is the studio UI, `demo.html` a recorded example, and `vercel.json` proxies `/api/*` to the worker, so the browser only ever talks to one origin.
+- **Worker on Railway** (`worker/`): a Docker image (Node 22 + Chromium + FFmpeg) that runs the capture engine and serves the API and the files it produces.
+
+Railway, step by step:
+
+1. Push this repository to GitHub.
+2. Railway → **New Project → Deploy from GitHub repo** and pick it. Railway reads `worker/railway.json`, which points at `worker/Dockerfile`.
+3. Add a **volume mounted at `/data`** — job history and every produced file live there.
+4. **Generate a public domain** for the service and name it `rawi-worker` (the frontend's rewrite points at `https://rawi-worker.up.railway.app`), or edit `web/vercel.json` with the URL you got.
+5. Vercel → the `rawi` project → **Settings → Git** → connect `abbdelhadylh30-art/rawi`. From then on every push to `main` deploys the frontend (the deployable files live at the repo root, so no Root Directory setting is needed).
+
+Env vars the worker accepts: `RAWI_DATA_DIR` (default `/data`), `RAWI_MAX_JOBS_PER_HOUR` (default 12 per IP), `PORT` (set by the platform).
+
+For the worker alone, without Docker: `RAWI_DATA_DIR=./data node worker/server.ts` — same API, same UI at the worker's own origin.
+
 ## Project layout
 
 ```
@@ -114,8 +133,10 @@ src/
   capture.ts     orchestrates a run; re-renders from raw footage
   runner.ts      job queue with the plan → approve → record flow
   store.ts       job history in data/jobs.json
-  server.ts      node:http API + SSE + media streaming
+  server.ts      node:http API + SSE + media streaming (CORS, rate limits, /healthz for hosted mode)
   cli.ts         `capture` and `serve` commands
+worker/          Dockerfile + Railway config + the worker entry point (hosted captures)
+index.html / demo.html / vercel.json   the Vercel deployment at the repo root (UI + example + rewrites)
 public/index.html        the studio dashboard (single file)
 scripts/build-demo.ts    embeds a finished run into a standalone demo page
 ```

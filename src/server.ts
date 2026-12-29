@@ -88,12 +88,31 @@ export interface ServerOptions {
   host?: string;
   /** Expose the API on non-local interfaces. Off by default: the browser is a security boundary. */
   expose?: boolean;
+  /** Allow cross-origin API calls (used when the frontend is hosted separately). */
+  cors?: boolean;
+  /** Max capture submissions per IP per hour (hosted mode). 0 disables the limit. */
+  maxJobsPerHour?: number;
 }
 
 export function createApp(options: ServerOptions) {
   const store = new JobStore(options.dataDir);
   const runner = new JobRunner(store, options.dataDir);
   const publicDir = join(PROJECT_ROOT, 'public');
+  const jobCounts = new Map<string, { count: number; resetAt: number }>();
+
+  const tooManyJobs = (ip: string): boolean => {
+    const limit = options.maxJobsPerHour ?? 0;
+    if (!limit) return false;
+    const now = Date.now();
+    const entry = jobCounts.get(ip);
+    if (!entry || entry.resetAt < now) {
+      jobCounts.set(ip, { count: 1, resetAt: now + 3_600_000 });
+      return false;
+    }
+    entry.count += 1;
+    if (jobCounts.size > 5_000) jobCounts.clear();
+    return entry.count > limit;
+  };
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -101,6 +120,20 @@ export function createApp(options: ServerOptions) {
     const path = decodeURIComponent(url.pathname);
     try {
       if (!options.expose && !isLocalHostHeader(req.headers.host)) throw new HttpError(403, 'Only local access is allowed.');
+      if (options.cors) {
+        res.setHeader('access-control-allow-origin', '*');
+        res.setHeader('access-control-allow-headers', 'content-type');
+        res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
+        if (method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+      }
+      if (path === '/healthz') {
+        sendJson(res, 200, { ok: true, version: 1, uptimeSec: Math.round(process.uptime()) });
+        return;
+      }
       if (path === '/' || path === '/index.html') {
         const file = join(publicDir, 'index.html');
         if (!existsSync(file)) throw new HttpError(500, 'Dashboard is missing: public/index.html');
@@ -110,12 +143,14 @@ export function createApp(options: ServerOptions) {
       }
       if (path.startsWith('/api/')) {
         const origin = req.headers.origin;
-        if (method !== 'GET' && origin && origin !== `http://${req.headers.host}`) throw new HttpError(403, 'Cross-origin requests are not allowed.');
+        if (!options.cors && method !== 'GET' && origin && origin !== `http://${req.headers.host}`) throw new HttpError(403, 'Cross-origin requests are not allowed.');
         if (path === '/api/jobs' && method === 'GET') {
           sendJson(res, 200, { jobs: store.list().map(summary) });
           return;
         }
         if (path === '/api/jobs' && method === 'POST') {
+          const ip = (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
+          if (tooManyJobs(ip)) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} captures per hour. Try again later.`);
           const body = await readJson(req);
           const input = normalizeInput(body as Record<string, never>);
           if (!String(body.url ?? '').trim()) throw new HttpError(400, 'Enter a website address.');
