@@ -108,7 +108,7 @@ The hosted product is two pieces, matching the architecture in `ARCHITECTURE.md`
 Railway, step by step:
 
 1. Push this repository to GitHub.
-2. Railway → **New Project → Deploy from GitHub repo** and pick it. Railway reads `worker/railway.json`, which points at `worker/Dockerfile`.
+2. Railway → **New Project → Deploy from GitHub repo** and pick it. Railway reads the **root-level** `railway.json`, which points at `worker/Dockerfile` — Railway only auto-detects config-as-code at the repo root, so a config living inside `worker/` would be silently ignored and the service would fall back to `npm start` (the local studio, bound to `127.0.0.1`).
 3. Add a **volume mounted at `/data`** — job history and every produced file live there.
 4. **Generate a public domain** for the service. The frontend's rewrite in `vercel.json` (repo root) must point at it — it currently targets `https://rawi-production-2eb5f61a.up.railway.app`, Railway's generated domain for the `rawi` service in the `production` environment. If you rename the service or prefer a cleaner name (e.g. generate a domain named `rawi-worker`), update the `destination` in `vercel.json` to match.
 5. Vercel → the `rawi` project → **Settings → Git** → connect `abbdelhadylh30-art/rawi`. From then on every push to `main` deploys the frontend (the deployable files live at the repo root, so no Root Directory setting is needed).
@@ -135,7 +135,7 @@ src/
   store.ts       job history in data/jobs.json
   server.ts      node:http API + SSE + media streaming (CORS, rate limits, /healthz for hosted mode)
   cli.ts         `capture` and `serve` commands
-worker/          Dockerfile + Railway config + the worker entry point (hosted captures)
+worker/          Dockerfile + the worker entry point (hosted captures; the Railway config lives at the repo root: railway.json)
 index.html / demo.html / vercel.json   the Vercel deployment at the repo root (UI + example + rewrites)
 public/index.html        the studio dashboard (single file)
 scripts/build-demo.ts    embeds a finished run into a standalone demo page
