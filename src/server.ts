@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { open } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { DEFAULTS, PROJECT_ROOT } from './config.ts';
 import { normalizeInput } from './capture.ts';
 import { VOICES, edgeTtsAvailable } from './narrate.ts';
@@ -61,18 +62,88 @@ function isLocalHostHeader(host: string | undefined): boolean {
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host ?? '');
 }
 
-/** Client IP behind Vercel's rewrite and Railway's edge, falling back to the socket peer. */
-export function clientIp(req: IncomingMessage, trustForwardedFor = true): string {
-  const peer = (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
-  if (!trustForwardedFor) return peer;
+const PROXY_HEADER = 'x-rawi-proxy';
+/** A trusted front proxy (Vercel) serves many visitors, so its own hop gets a proportionally larger budget. */
+const PROXY_HOP_FACTOR = 20;
+const cleanIp = (value: string) => value.trim().replace(/^(\[|\])$/g, '');
+const validIp = (value: string) => isIP(cleanIp(value)) !== 0;
+const lastIp = (header: string) => header.split(',').pop() ?? '';
+const firstIp = (header: string) => header.split(',')[0] ?? '';
+const headerStr = (value: string | string[] | undefined): string => (typeof value === 'string' ? value : '');
+
+/** Constant-time comparison of equal-length secrets; a length mismatch is a mismatch, not an error. */
+export function secretMatches(candidate: string, secret: string): boolean {
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(secret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export interface AddressOptions {
+  /** Trust forwarded headers at all. Unset: only when the socket peer is itself a private address (Railway's edge). */
+  trustForwardedFor?: boolean;
+  /** Shared secret a front proxy sends as `x-rawi-proxy`. Only then is its `x-vercel-forwarded-for` honoured. */
+  proxyKey?: string;
+  /** Addresses of front proxies whose `x-vercel-forwarded-for` is honoured without a secret. */
+  trustedProxyIps?: string[];
+}
+
+/** True when `ip` is in `cidr` (`a.b.c.d` or `a.b.c.d/n`, IPv4 only) — for proxy egress pools. */
+export function ipInRange(ip: string, cidr: string): boolean {
+  const [base, bitsRaw] = cidr.trim().split('/');
+  const octets = base.split('.').map(Number);
+  if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  const target = ip.split('.').map(Number);
+  if (target.length !== 4 || target.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  const bits = bitsRaw === undefined ? 32 : Number(bitsRaw);
+  if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  const toInt = (o: number[]) => (((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0);
+  return (toInt(octets) & mask) === (toInt(target) & mask);
+}
+
+export interface ClientAddress {
+  /** The address the budget is counted against and the audit log records. */
+  client: string;
+  /** The address the nearest proxy (Railway's edge) observed, which rewrites `x-forwarded-for` / `x-real-ip`. */
+  hop: string;
+  /** What a front proxy claimed on the caller's behalf, when present. */
+  claimed?: string;
+  proxy: 'none' | 'trusted' | 'untrusted';
+}
+
+/**
+ * Resolves the client address behind Railway's edge and (optionally) Vercel's rewrite proxy.
+ *
+ * Railway's edge overwrites `x-forwarded-for` and `x-real-ip` with the address it saw, so the last
+ * entry of `x-forwarded-for` is trustworthy whoever calls. `x-vercel-forwarded-for` is set by Vercel
+ * (which overwrites whatever the caller sent) but passes through Railway untouched, so a direct
+ * caller can forge it: it is only honoured when the request proves it came through the proxy
+ * (shared `x-rawi-proxy` secret, or a hop in the allowlist). Without that proof the forged claim is
+ * ignored and the edge-observed address pays the budget.
+ */
+export function clientAddress(req: IncomingMessage, options: AddressOptions = {}): ClientAddress {
+  const rawPeer = req.socket.remoteAddress ?? 'unknown';
+  const peer = rawPeer.replace(/^::ffff:/, '');
+  const trust = options.trustForwardedFor ?? isPrivateAddress(rawPeer);
+  if (!trust) return { client: peer, hop: peer, proxy: 'none' };
   const h = req.headers;
-  const vercel = h['x-vercel-forwarded-for'];
-  if (typeof vercel === 'string' && vercel.trim()) return vercel.split(',')[0].trim();
-  const real = h['x-real-ip'];
-  if (typeof real === 'string' && real.trim()) return real.trim();
-  const forwarded = h['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
-  return (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
+  const hopCandidate = lastIp(headerStr(h['x-forwarded-for'])) || headerStr(h['x-real-ip']).trim();
+  const hop = validIp(hopCandidate) ? cleanIp(hopCandidate) : peer;
+  const claimed = firstIp(headerStr(h['x-vercel-forwarded-for'])).trim();
+  if (!claimed || !validIp(claimed)) return { client: hop, hop, proxy: 'none' };
+  const sent = headerStr(h[PROXY_HEADER]);
+  const allowlisted = (options.trustedProxyIps ?? []).some((range) => range.includes('/') ? ipInRange(hop, range) : range.trim() === hop);
+  const trusted = (Boolean(options.proxyKey) && Boolean(sent) && secretMatches(sent, options.proxyKey as string)) || allowlisted;
+  return trusted ? { client: cleanIp(claimed), hop, claimed: cleanIp(claimed), proxy: 'trusted' } : { client: hop, hop, claimed: cleanIp(claimed), proxy: 'untrusted' };
+}
+
+/** Bucket keys for the submission budget: the resolved client, and (behind a trusted proxy) the proxy's own hop. */
+export function rateKeys(address: ClientAddress, ownerHash: string, limit: number): Array<{ key: string; limit: number }> {
+  return [
+    { key: `ip:${address.client}`, limit },
+    ...(address.proxy === 'trusted' ? [{ key: `ip:${address.hop}`, limit: limit * PROXY_HOP_FACTOR }] : []),
+    { key: `owner:${ownerHash}`, limit },
+  ];
 }
 
 const hashOwner = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -126,6 +197,10 @@ export interface ServerOptions {
    * from requests whose socket peer is itself a private address (Railway's edge connects
    * over the internal network), so a direct public caller cannot forge its address. */
   trustForwardedFor?: boolean;
+  /** Shared secret a front proxy sends as `x-rawi-proxy`; only then is `x-vercel-forwarded-for` honoured. */
+  proxyKey?: string;
+  /** Front-proxy addresses whose `x-vercel-forwarded-for` claim is honoured without a secret. */
+  trustedProxyIps?: string[];
 }
 
 export function createApp(options: ServerOptions) {
@@ -134,6 +209,7 @@ export function createApp(options: ServerOptions) {
   const publicDir = join(PROJECT_ROOT, 'public');
   const jobCounts = new Map<string, { count: number; resetAt: number }>();
   const audit = new AuditLog(options.dataDir);
+  const addressOptions: AddressOptions = { trustForwardedFor: options.trustForwardedFor, proxyKey: options.proxyKey, trustedProxyIps: options.trustedProxyIps };
 
   // HMAC secret for short-lived download links, persisted per worker so links survive restarts.
   const secretDir = join(options.dataDir, '.secrets');
@@ -154,20 +230,27 @@ export function createApp(options: ServerOptions) {
     const expected = createHmac('sha256', mediaSecret).update(`${jobId}|${rel}|${e}`).digest('hex').slice(0, 32);
     return k.length === expected.length && k === expected ? 'ok' : 'bad-signature';
   };
-  const auditEvent = (event: Parameters<AuditLog['write']>[0], req?: IncomingMessage, owner?: string) =>
-    audit.write(event, { ...(owner ? { ownerToken: owner } : {}), ...(req ? { ip: clientIp(req, trustForwarded(req)) } : {}) });
-  const trustForwarded = (req: IncomingMessage) => options.trustForwardedFor ?? isPrivateAddress(req.socket.remoteAddress ?? '');
+  const auditEvent = (event: Parameters<AuditLog['write']>[0], req?: IncomingMessage, owner?: string, address?: ClientAddress) => {
+    const addr = address ?? (req ? clientAddress(req, addressOptions) : undefined);
+    audit.write(event, {
+      ...(owner ? { ownerToken: owner } : {}),
+      ...(addr ? { ip: addr.client, ...(addr.hop !== addr.client ? { hop: addr.hop } : {}), ...(addr.proxy !== 'none' ? { proxy: addr.proxy } : {}) } : {}),
+    });
+  };
+  const limitOf = () => options.maxJobsPerHour ?? 0;
 
-  const tooMany = (keys: string[]): string | null => {
-    const limit = options.maxJobsPerHour ?? 0;
-    if (!limit) return null;
+  /** Charges every bucket; the first one already at its limit refuses the request without charging any. */
+  const tooMany = (keys: Array<{ key: string; limit: number }>): string | null => {
+    if (!limitOf()) return null;
     const now = Date.now();
-    for (const key of keys) {
+    for (const { key, limit } of keys) {
+      if (!limit) continue;
       const entry = jobCounts.get(key);
       if (!entry || entry.resetAt < now) continue;
       if (entry.count + 1 > limit) return key.split(':')[0];
     }
-    for (const key of keys) {
+    for (const { key, limit } of keys) {
+      if (!limit) continue;
       const entry = jobCounts.get(key);
       if (!entry || entry.resetAt < now) jobCounts.set(key, { count: 1, resetAt: now + 3_600_000 });
       else entry.count += 1;
@@ -182,7 +265,8 @@ export function createApp(options: ServerOptions) {
     const query = url.searchParams.get('o');
     return query ? query : undefined;
   };
-  const canAccess = (job: { ownerHash?: string }, token?: string): boolean => !job.ownerHash || (Boolean(token) && hashOwner(token as string) === job.ownerHash);
+  /** A job is reachable only by the client whose token hashes to its owner hash. No owner, no access. */
+  const canAccess = (job: { ownerHash?: string }, token?: string): boolean => Boolean(job.ownerHash) && Boolean(token) && hashOwner(token as string) === job.ownerHash;
   /** Full job without the owner hash, for endpoints that return one job. */
   const ownJob = (job: import('./types.ts').Job) => { const { ownerHash: _owner, ...rest } = job; void _owner; return rest; };
   /** Job without its manifest, for the history list. */
@@ -231,24 +315,25 @@ export function createApp(options: ServerOptions) {
         const origin = req.headers.origin;
         if (!options.cors && method !== 'GET' && origin && origin !== `http://${req.headers.host}`) throw new HttpError(403, 'Cross-origin requests are not allowed.');
         if (path === '/api/jobs' && method === 'GET') {
+          // Without a token there is nothing to list: owner-less jobs belong to nobody and are never exposed.
           const hash = token ? hashOwner(token) : undefined;
-          const jobs = store.list().filter((j) => (hash ? j.ownerHash === hash : !j.ownerHash));
+          const jobs = hash ? store.list().filter((j) => j.ownerHash === hash) : [];
           sendJson(res, 200, { jobs: jobs.map(publicJob) });
           return;
         }
         if (path === '/api/jobs' && method === 'POST') {
-          const ip = clientIp(req, trustForwarded(req));
+          const address = clientAddress(req, addressOptions);
           const issued = !token;
           const owner = token ?? randomBytes(24).toString('base64url');
           const body = await readJson(req);
           if (!String(body.url ?? '').trim()) throw new HttpError(400, 'Enter a website address.');
           // Only well-formed requests count against the budget.
-          const limited = tooMany([`ip:${ip}`, `owner:${hashOwner(owner)}`]);
-          if (limited) { auditEvent({ event: 'rate.limited', scope: limited as 'ip' | 'owner' }, req, owner); throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} captures per hour per ${limited}. Try again later.`); }
+          const limited = tooMany(rateKeys(address, hashOwner(owner), limitOf()));
+          if (limited) { auditEvent({ event: 'rate.limited', scope: limited as 'ip' | 'owner' }, req, owner, address); throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} captures per hour per ${limited}. Try again later.`); }
           // Hosted workers never follow a request into a private network, whatever the client asks for.
           const input = normalizeInput({ ...(body as Record<string, never>), allowPrivate: options.allowPrivate === true ? Boolean(body.allowPrivate) : false });
           const job = runner.submit(input, hashOwner(owner));
-          auditEvent({ event: 'job.created', jobId: job.id }, req, owner);
+          auditEvent({ event: 'job.created', jobId: job.id }, req, owner, address);
           sendJson(res, 201, { job: ownJob(job), ...(issued ? { owner } : {}) });
           return;
         }
@@ -294,7 +379,8 @@ export function createApp(options: ServerOptions) {
           }
           if (events[2] === '/render' && method === 'POST') {
             const body = await readJson(req);
-            const limited = tooMany([`ip:${clientIp(req, trustForwarded(req))}`, `owner:${hashOwner(token ?? 'anonymous')}`]);
+            const address = clientAddress(req, addressOptions);
+            const limited = tooMany(rateKeys(address, hashOwner(token ?? 'anonymous'), limitOf()));
             if (limited) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} renders per hour per ${limited}. Try again later.`);
             const narration = body.narration === 'en' || body.narration === 'ar' || body.narration === 'none' ? body.narration : undefined;
             const rendered = runner.render(job.id, { narration, voice: typeof body.voice === 'string' ? body.voice : undefined, script: body.script && typeof body.script === 'object' ? (body.script as never) : undefined });
@@ -304,7 +390,8 @@ export function createApp(options: ServerOptions) {
           }
           if (events[2] === '/script' && method === 'POST') {
             const body = await readJson(req);
-            const limited = tooMany([`ip:${clientIp(req, trustForwarded(req))}`, `owner:${hashOwner(token ?? 'anonymous')}`]);
+            const address = clientAddress(req, addressOptions);
+            const limited = tooMany(rateKeys(address, hashOwner(token ?? 'anonymous'), limitOf()));
             if (limited) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} rewrites per hour per ${limited}. Try again later.`);
             const patch: Record<string, unknown> = {};
             for (const key of ['mode', 'duration', 'platform', 'audience', 'tone', 'captionStyle', 'language', 'hooksOnly']) if (key in body) patch[key] = body[key];
@@ -354,6 +441,12 @@ export function createApp(options: ServerOptions) {
             sendJson(res, 200, { ok: true });
             return;
           }
+        }
+        if (path === '/api/whoami' && method === 'GET') {
+          // Diagnostic: shows the caller how the worker resolved their address, so proxy trust can be verified live.
+          const address = clientAddress(req, addressOptions);
+          sendJson(res, 200, { ...address, peer: (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, ''), headersTrusted: options.trustForwardedFor ?? isPrivateAddress(req.socket.remoteAddress ?? '') });
+          return;
         }
         if (path === '/api/config' && method === 'GET') {
           sendJson(res, 200, {

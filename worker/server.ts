@@ -25,6 +25,9 @@
  *   RAWI_RETENTION_HOURS     age at which finished runs are deleted (default 72)
  *   RAWI_JOB_TIMEOUT_MIN     hard limit for one job (default 20)
  *   RAWI_LLM_BASE_URL / RAWI_LLM_API_KEY / RAWI_LLM_MODEL   optional scriptwriting model
+ *   RAWI_PROXY_KEY            shared secret the front proxy sends as `x-rawi-proxy`; only then is
+ *                             `x-vercel-forwarded-for` trusted (optional; without it the edge address pays)
+ *   RAWI_TRUSTED_PROXY_IPS    comma-separated front-proxy addresses whose claim is trusted (optional)
  *   PORT                     listen port (Railway sets this)
  */
 import { mkdirSync } from 'node:fs';
@@ -34,6 +37,7 @@ const dataDir = process.env.RAWI_DATA_DIR ?? 'data';
 mkdirSync(dataDir, { recursive: true });
 
 const num = (name: string, fallback: number) => (Number.isFinite(Number(process.env[name])) && Number(process.env[name]) > 0 ? Number(process.env[name]) : fallback);
+const list = (name: string) => (process.env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const app = createApp({
   dataDir,
@@ -47,11 +51,15 @@ const app = createApp({
   maxRuns: num('RAWI_MAX_RUNS', 40),
   retentionHours: num('RAWI_RETENTION_HOURS', 72),
   jobTimeoutMs: Math.round(num('RAWI_JOB_TIMEOUT_MIN', 20) * 60_000),
+  proxyKey: process.env.RAWI_PROXY_KEY,
+  trustedProxyIps: list('RAWI_TRUSTED_PROXY_IPS'),
 });
 
 const recovered = app.runner.recover();
 if (recovered.interrupted) console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'jobs.recovered', count: recovered.interrupted }));
 if (recovered.pruned.length) console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'jobs.pruned', count: recovered.pruned.length }));
+// Jobs from before ownership existed are orphaned: assign them a random owner so nobody, not even an
+// anonymous caller, can ever list, read or delete them. Server-side access is strict regardless.
 const quarantined = app.store.quarantineLegacy();
 if (quarantined) console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'jobs.quarantined', count: quarantined }));
 

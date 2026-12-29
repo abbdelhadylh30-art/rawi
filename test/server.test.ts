@@ -150,6 +150,8 @@ test('legacy owner-less jobs are quarantined on boot and unreachable afterwards'
 
 test('media downloads need a short-lived signed link; forged or expired links fail', async () => {
   const { job } = await (await json('/api/jobs', { url: 'https://rawi-nonexistent-host.invalid/', mode: 'scroll' }, ownerA)).json();
+  // Let the (unresolvable) job finish before planting files: a run wipes its folder when it starts.
+  await waitFor(job.id, ownerA, ['failed']);
   const rel = 'desktop/hero.png';
   mkdirSync(join(dataDir, 'runs', job.id, 'desktop'), { recursive: true });
   writeFileSync(join(dataDir, 'runs', job.id, rel), 'png-bytes');
@@ -193,4 +195,113 @@ test('security-relevant actions are audited without exposing tokens', async () =
     assert.ok(line.owner === undefined || /^[0-9a-f]{8}$/.test(line.owner), 'owner fingerprints are 8 hex chars when present');
     for (const token of rawTokens) assert.ok(!JSON.stringify(line).includes(token), 'no raw owner token in the audit log');
   }
+});
+
+/* ---------- regression: forwarded-address spoofing through the public edge ---------- */
+
+async function startApp(options: Partial<Parameters<typeof createApp>[0]>) {
+  const a = createApp({ dataDir: mkdtempSync(join(tmpdir(), 'rawi-addr-')), port: 0, host: '127.0.0.1', expose: true, cors: true, allowPrivate: false, maxRuns: 50, retentionHours: 72, ...options });
+  await new Promise<void>((resolve) => a.server.listen(0, '127.0.0.1', () => resolve()));
+  const at = `http://127.0.0.1:${(a.server.address() as { port: number }).port}`;
+  const stop = async () => { a.server.closeAllConnections(); await new Promise<void>((resolve) => a.server.close(() => resolve())); };
+  return { app: a, at, stop };
+}
+let ownerSeq = 0;
+const ownerFor = () => `addr-test-${++ownerSeq}-0000000000000000`;
+/** Posts a job with the headers a caller controls; the socket peer is 127.0.0.1 (a "private edge"), as behind Railway. */
+const postWith = (at: string, headers: Record<string, string>) => fetch(`${at}/api/jobs`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rawi-owner': ownerFor(), ...headers }, body: JSON.stringify({ url: 'https://rawi-addr.invalid/', mode: 'scroll' }) });
+const whoami = (at: string, headers: Record<string, string>) => fetch(`${at}/api/whoami`, { headers }).then((r) => r.json() as Promise<{ client: string; hop: string; claimed?: string; proxy: string }>);
+
+test('a forged x-vercel-forwarded-for does not reset the budget: the edge-observed address pays', async () => {
+  const { at, stop } = await startApp({ maxJobsPerHour: 2 });
+  try {
+    // Railway overwrites x-forwarded-for with the caller's real address; x-vercel-forwarded-for is whatever the caller sent.
+    const results = [];
+    for (const claimed of ['192.0.2.1', '192.0.2.2', '192.0.2.3']) results.push(await postWith(at, { 'x-forwarded-for': '203.0.113.7', 'x-real-ip': '203.0.113.7', 'x-vercel-forwarded-for': claimed }));
+    assert.deepEqual(results.map((r) => r.status), [201, 201, 429], 'the third request from the same real address is refused, whatever it claims');
+    assert.match((await results[2].json()).error, /per ip/);
+    const me = await whoami(at, { 'x-forwarded-for': '203.0.113.7', 'x-real-ip': '203.0.113.7', 'x-vercel-forwarded-for': '192.0.2.9' });
+    assert.equal(me.proxy, 'untrusted');
+    assert.equal(me.client, '203.0.113.7', 'the forged claim is ignored');
+    assert.equal(me.hop, '203.0.113.7');
+    assert.equal(me.claimed, '192.0.2.9', 'but recorded, so logs show the attempt');
+    // A multi-hop header: the last entry is the one the edge appended, so it is the one that counts.
+    const multi = await whoami(at, { 'x-forwarded-for': '198.51.100.1, 203.0.113.8' });
+    assert.equal(multi.client, '203.0.113.8');
+    // Garbage headers fall back to the socket peer rather than to an attacker-chosen string.
+    const junk = await whoami(at, { 'x-forwarded-for': 'not-an-ip', 'x-real-ip': '', 'x-vercel-forwarded-for': 'also junk' });
+    assert.equal(junk.client, '127.0.0.1');
+    assert.equal(junk.proxy, 'none');
+  } finally { await stop(); }
+});
+
+test('the proxy claim is honoured only behind the shared secret or an allowlisted proxy hop', async () => {
+  const secret = await startApp({ maxJobsPerHour: 2, proxyKey: 'shared-secret-k' });
+  try {
+    const statuses = [];
+    for (const claimed of ['192.0.2.11', '192.0.2.12', '192.0.2.13']) statuses.push((await postWith(secret.at, { 'x-forwarded-for': '203.0.113.7', 'x-vercel-forwarded-for': claimed, 'x-rawi-proxy': 'shared-secret-k' })).status);
+    assert.deepEqual(statuses, [201, 201, 201], 'with the secret each proxied visitor has their own budget');
+    const trusted = await whoami(secret.at, { 'x-forwarded-for': '203.0.113.7', 'x-vercel-forwarded-for': '192.0.2.11', 'x-rawi-proxy': 'shared-secret-k' });
+    assert.deepEqual([trusted.proxy, trusted.client, trusted.hop], ['trusted', '192.0.2.11', '203.0.113.7']);
+    // Wrong or missing secret: the claim is ignored and the hop's (already spent) budget applies.
+    assert.equal((await postWith(secret.at, { 'x-forwarded-for': '203.0.113.7', 'x-vercel-forwarded-for': '192.0.2.99', 'x-rawi-proxy': 'wrong' })).status, 429);
+    assert.equal((await whoami(secret.at, { 'x-forwarded-for': '203.0.113.7', 'x-vercel-forwarded-for': '192.0.2.11', 'x-rawi-proxy': 'shared-secret-kx' })).proxy, 'untrusted', 'a prefix of the secret is not the secret');
+    assert.equal((await whoami(secret.at, { 'x-forwarded-for': '203.0.113.7', 'x-vercel-forwarded-for': '192.0.2.11' })).proxy, 'untrusted', 'no secret header, no trust');
+  } finally { await secret.stop(); }
+  const allow = await startApp({ maxJobsPerHour: 2, trustedProxyIps: [' 203.0.113.5 '] });
+  try {
+    const statuses = [];
+    for (const claimed of ['192.0.2.21', '192.0.2.22', '192.0.2.23']) statuses.push((await postWith(allow.at, { 'x-forwarded-for': '203.0.113.5', 'x-vercel-forwarded-for': claimed })).status);
+    assert.deepEqual(statuses, [201, 201, 201], 'a hop in the allowlist may speak for its visitors');
+    assert.equal((await postWith(allow.at, { 'x-forwarded-for': '203.0.113.6', 'x-vercel-forwarded-for': '192.0.2.31' })).status, 201);
+    assert.equal((await postWith(allow.at, { 'x-forwarded-for': '203.0.113.6', 'x-vercel-forwarded-for': '192.0.2.32' })).status, 201);
+    assert.equal((await postWith(allow.at, { 'x-forwarded-for': '203.0.113.6', 'x-vercel-forwarded-for': '192.0.2.33' })).status, 429, 'a hop outside the list is just a client');
+  } finally { await allow.stop(); }
+});
+
+test('the proxy hop behind a trusted proxy gets a larger shared budget, not an unlimited one', async () => {
+  const { at, stop } = await startApp({ maxJobsPerHour: 1, proxyKey: 'k' });
+  try {
+    const statuses = [];
+    // 21 different visitors through one proxy, limit 1 each: the hop's own budget (1 × PROXY_HOP_FACTOR = 20) refuses the 21st.
+    for (let i = 1; i <= 21; i++) statuses.push((await postWith(at, { 'x-forwarded-for': '203.0.113.7', 'x-vercel-forwarded-for': `192.0.2.${i}`, 'x-rawi-proxy': 'k' })).status);
+    assert.equal(statuses[19], 201);
+    assert.equal(statuses[20], 429);
+  } finally { await stop(); }
+});
+
+/* ---------- regression: owner-less jobs must never be reachable ---------- */
+
+test('an owner-less job is invisible to everyone, even before the boot quarantine runs', async () => {
+  const orphan = app.store.create({ url: 'https://example.com', devices: ['desktop'], maxPages: 1, allowPrivate: false, mode: 'scroll', narration: 'none' } as never);
+  assert.equal(orphan.ownerHash, undefined, 'the job really has no owner yet');
+  const anonymous = await (await call('/api/jobs')).json();
+  assert.equal(anonymous.jobs.length, 0, 'an anonymous caller lists nothing');
+  const listed = await (await call('/api/jobs', { owner: ownerA })).json();
+  assert.equal(listed.jobs.some((j: { id: string }) => j.id === orphan.id), false, 'nor is it listed under any token');
+  assert.equal((await call(`/api/jobs/${orphan.id}`)).status, 404, 'anonymous read is refused');
+  assert.equal((await call(`/api/jobs/${orphan.id}`, { owner: ownerA })).status, 404, 'and so is a read with some other token');
+  assert.equal((await call(`/api/jobs/${orphan.id}/events`)).status, 404, 'and the live event stream');
+  assert.equal((await json(`/api/jobs/${orphan.id}/approve`, { sceneIds: [] })).status, 404, 'and approving it');
+  assert.equal((await json(`/api/jobs/${orphan.id}/download-links`, { paths: ['desktop/walkthrough.mp4'] }, ownerB)).status, 404, 'and signing its media');
+  assert.equal((await call(`/api/jobs/${orphan.id}`, { method: 'DELETE', owner: ownerA })).status, 404, 'and deleting it');
+  assert.ok(app.store.get(orphan.id), 'it still exists in the store: it is quarantined, not lost');
+  assert.equal(app.store.quarantineLegacy() >= 1, true, 'the boot quarantine still assigns it a random owner');
+  assert.equal((await call(`/api/jobs/${orphan.id}`)).status, 404, 'and it stays unreachable afterwards');
+});
+
+test('proxy allowlist entries accept exact addresses and IPv4 CIDR ranges', async () => {
+  const { ipInRange } = await import('../src/server.ts');
+  assert.equal(ipInRange('203.0.113.9', '203.0.113.0/24'), true);
+  assert.equal(ipInRange('203.0.113.9', '203.0.113.9'), true);
+  assert.equal(ipInRange('203.0.114.9', '203.0.113.0/24'), false);
+  assert.equal(ipInRange('10.1.2.3', '10.0.0.0/8'), true);
+  assert.equal(ipInRange('2001:db8::1', '203.0.113.0/24'), false, 'non-IPv4 never matches an IPv4 range');
+  assert.equal(ipInRange('203.0.113.9', 'garbage'), false);
+  assert.equal(ipInRange('203.0.113.9', '203.0.113.0/40'), false, 'an impossible prefix length is not a range');
+  const { at, stop } = await startApp({ maxJobsPerHour: 2, trustedProxyIps: ['203.0.113.0/24'] });
+  try {
+    assert.equal((await whoami(at, { 'x-forwarded-for': '203.0.113.200', 'x-vercel-forwarded-for': '192.0.2.50' })).proxy, 'trusted');
+    assert.equal((await whoami(at, { 'x-forwarded-for': '203.0.114.200', 'x-vercel-forwarded-for': '192.0.2.50' })).proxy, 'untrusted');
+  } finally { await stop(); }
 });

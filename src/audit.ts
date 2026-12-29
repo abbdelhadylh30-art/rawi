@@ -32,12 +32,14 @@ export class AuditLog {
     mkdirSync(dirname(this.file), { recursive: true });
   }
 
-  write(event: AuditEvent, ctx: { ownerToken?: string; ip?: string } = {}): void {
+  write(event: AuditEvent, ctx: { ownerToken?: string; ip?: string; hop?: string; proxy?: string } = {}): void {
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       ...event,
       ...(ctx.ownerToken ? { owner: ownerFingerprint(ctx.ownerToken) } : {}),
       ...(ctx.ip ? { ip: ipFingerprint(ctx.ip) } : {}),
+      ...(ctx.hop ? { hop: ipFingerprint(ctx.hop) } : {}),
+      ...(ctx.proxy ? { proxy: ctx.proxy } : {}),
     });
     try {
       appendFileSync(this.file, line + '\n');

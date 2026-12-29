@@ -93,7 +93,8 @@ Each creative mode carries a `VoicePerformance` (rate, pitch, trailing pause) ap
 | Threat | Control |
 | --- | --- |
 | SSRF to internal services / cloud metadata | `assertSafeUrl` resolves DNS and rejects private ranges; every browser request passes the same check. The hosted worker ignores the client's `allowPrivate` flag; only the local studio honours it. |
-| Cross-user access to captures | Every job carries the hash of a random owner token kept in the browser; list, read, media, approve, render and delete all require a matching token. |
+| Cross-user access to captures | Every job carries the hash of a random owner token kept in the browser; list, read, media, approve, render and delete all require a matching token. A job with no owner hash matches no token and is never listed or reachable; on boot the worker quarantines such legacy jobs by assigning them a random owner. |
+| Forged client addresses (rate-limit bypass) | Railway's edge overwrites `x-forwarded-for` / `x-real-ip`, so the last `x-forwarded-for` entry is the address that pays the budget. Vercel's `x-vercel-forwarded-for` passes through Railway untouched and is forgeable by a direct caller, so it is honoured only with a shared `x-rawi-proxy` secret or a hop in `RAWI_TRUSTED_PROXY_IPS`; otherwise the claim is logged as untrusted and ignored. Verified against the live endpoint with forged headers (see `docs/sprint-2.1/SECURITY-VERIFICATION.md`). |
 | Abuse of submissions | Per-address and per-owner hourly limits, counted from the forwarded client address behind Vercel and Railway; malformed requests do not consume budget. |
 | Jobs stuck after a restart | On boot, jobs left `running` are marked failed with an explanation; finished runs are pruned by count and age. |
 | Malicious site driving the local API | Server refuses non-local `Host` headers, cross-origin `Origin` on writes, and requires `application/json`. |
