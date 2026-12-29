@@ -1,0 +1,29 @@
+{
+  "name": "rawi",
+  "version": "0.1.0",
+  "description": "Give it a website. Rawi explores it, directs a demo and narrates it in English or Arabic.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node src/cli.ts serve",
+    "capture": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "demo": "node scripts/build-demo.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "playwright": "^1.57.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
+  },
+  "private": {
+    "main": "src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

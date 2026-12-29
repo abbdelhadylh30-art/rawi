@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rawi studio — give it a website, get a directed demo</title>
+<style>
+  :root{
+    --bg:#0b0c11;--panel:#13151c;--panel-2:#191c25;--line:#262a36;--line-2:#303544;
+    --text:#eef0f4;--muted:#a0a7b8;--dim:#6c7386;
+    --accent:#6366f1;--accent-2:#818cf8;--accent-soft:rgba(99,102,241,.14);
+    --ok:#34d399;--warn:#fbbf24;--bad:#f87171;--radius:14px;
+    --font:'Inter','Segoe UI',system-ui,-apple-system,'Liberation Sans',Arial,sans-serif;
+    --mono:'JetBrains Mono','SF Mono',Menlo,Consolas,'Liberation Mono',monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+  a{color:var(--accent-2);text-decoration:none}a:hover{text-decoration:underline}
+  button{font:inherit;color:inherit;cursor:pointer}
+  input,select{font:inherit}
+  .wrap{max-width:1400px;margin:0 auto;padding:0 24px}
+
+  /* top bar */
+  header{position:sticky;top:0;z-index:20;background:rgba(11,12,17,.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .bar{display:flex;align-items:center;gap:16px;height:60px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:-.01em}
+  .logo svg{display:block;color:#a5b4fc}
+  .logo .dot{color:#6366f1}
+  body.busy .logo svg{animation:frame 2.4s ease-in-out infinite}
+  body.busy .logo svg circle{animation:blink 1.2s ease-in-out infinite}
+  @keyframes frame{0%,100%{transform:scale(1)}50%{transform:scale(1.16) rotate(45deg)}}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+  .tagline{color:var(--muted);font-size:13px;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .status{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--muted);background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+  .status .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(52,211,153,.18)}
+  .status.busy .dot{background:var(--warn);box-shadow:0 0 0 3px rgba(251,191,36,.18);animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.45}}
+
+  main{display:grid;grid-template-columns:360px minmax(0,1fr);gap:24px;padding:24px 0 64px}
+  @media (max-width:1023px){main{grid-template-columns:1fr}}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 1px 0 rgba(255,255,255,.02) inset,0 10px 30px rgba(0,0,0,.25)}
+  .card h2{margin:0;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
+
+  /* form */
+  .form{position:sticky;top:84px;align-self:start;padding:20px;display:flex;flex-direction:column;gap:18px}
+  @media (max-width:1023px){.form{position:static}}
+  .form h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+  .form p.lead{margin:-8px 0 0;color:var(--muted);font-size:13px}
+  .field label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:7px}
+  .url{display:flex;align-items:center;background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;padding:0 12px;transition:border-color .15s,box-shadow .15s}
+  .url:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .url span{color:var(--dim);font-size:13px;user-select:none}
+  .url input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--text);padding:11px 6px 11px 2px;font-size:14px}
+  .url input::placeholder{color:var(--dim)}
+  .select{width:100%;margin-top:8px;background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;color:var(--text);padding:9px 10px;font-size:13px}
+  .select:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .hint{margin:6px 0 0;font-size:12px;color:var(--dim)}
+
+  .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;padding:3px;gap:3px}
+  .seg button{border:0;background:transparent;color:var(--muted);border-radius:8px;padding:8px 10px;font-weight:600;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .15s,color .15s}
+  .seg button svg{width:15px;height:15px;flex:none}
+  .seg button:hover{color:var(--text)}
+  .seg button.on{background:#2b2f3d;color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.3)}
+  .seg.accent button.on{background:var(--accent);color:#fff}
+
+  .stepper{display:flex;align-items:center;gap:10px}
+  .stepper button{width:34px;height:34px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);font-size:18px;line-height:1}
+  .stepper button:hover{border-color:var(--accent)}
+  .stepper output{flex:1;text-align:center;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
+
+  .check{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2);cursor:pointer}
+  .check input{margin:3px 0 0;accent-color:var(--accent);width:15px;height:15px}
+  .check b{display:block;font-size:13px;font-weight:600}
+  .check small{color:var(--muted);font-size:12px}
+  .checks{display:flex;flex-direction:column;gap:8px}
+
+  .primary{width:100%;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;font-size:14px;padding:13px 16px;display:inline-flex;align-items:center;justify-content:center;gap:9px;transition:transform .12s,background .15s,opacity .15s}
+  .primary:hover{background:#5558e8}.primary:active{transform:translateY(1px)}
+  .primary:disabled{opacity:.55;cursor:not-allowed}
+  .ghost{border:1px solid var(--line-2);background:transparent;color:var(--muted);border-radius:9px;padding:8px 12px;font-weight:600;font-size:12.5px;display:inline-flex;align-items:center;gap:7px;transition:color .15s,border-color .15s,background .15s}
+  .ghost:hover{color:var(--text);border-color:var(--dim)}
+  .ghost.danger:hover{color:var(--bad);border-color:var(--bad)}
+  .ghost svg{width:14px;height:14px}
+
+  /* progress */
+  .progress{display:none;flex-direction:column;gap:8px}
+  .progress.show{display:flex}
+  .progress .track{height:6px;border-radius:99px;background:var(--panel-2);overflow:hidden}
+  .progress .fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),#22d3ee);border-radius:99px;transition:width .4s ease}
+  .progress .msg{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--muted)}
+  .progress .msg b{color:var(--text);font-variant-numeric:tabular-nums}
+
+  /* results */
+  .result{min-width:0}
+  .result-head{display:flex;flex-wrap:wrap;align-items:center;gap:14px 18px;padding:18px 20px;border-bottom:1px solid var(--line)}
+  .result-head .title{min-width:0;flex:1 1 260px}
+  .result-head h2{margin:0 0 3px;font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--text);text-transform:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .result-head .url-line{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;min-width:0}
+  .result-head .url-line a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted);background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:5px 10px;white-space:nowrap}
+  .chip .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .chip.warn .dot{background:var(--warn)}
+  .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+  .toolbar .seg{flex:0 1 300px}
+  .tabs{display:flex;gap:2px;margin-left:auto}
+  .tabs button{border:0;background:transparent;color:var(--muted);padding:8px 12px;border-radius:8px;font-weight:600;font-size:13px}
+  .tabs button:hover{color:var(--text)}
+  .tabs button.on{background:var(--panel-2);color:var(--text)}
+  @media (max-width:720px){.tabs{margin-left:0;width:100%}.tabs button{flex:1}}
+
+  .stage{padding:20px}
+  .split{display:grid;gap:20px;grid-template-columns:1fr}
+  .split.on{grid-template-columns:minmax(0,2.1fr) minmax(0,1fr)}
+  @media (max-width:900px){.split.on{grid-template-columns:1fr}}
+  .pane{min-width:0}
+  .pane .label{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin-bottom:10px}
+  .pane .label em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:0;text-transform:none}
+
+  /* frames */
+  .browser{border-radius:12px;overflow:hidden;border:1px solid var(--line-2);background:#0e1016;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+  .browser .chrome{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;background:#171a22;border-bottom:1px solid var(--line)}
+  .browser .chrome i{width:10px;height:10px;border-radius:50%;background:#3a3f4d;display:block}
+  .browser .chrome i:nth-child(1){background:#ff5f57}.browser .chrome i:nth-child(2){background:#febc2e}.browser .chrome i:nth-child(3){background:#28c840}
+  .browser .addr{margin-left:10px;flex:1;background:#0f1117;border-radius:6px;color:var(--dim);font:12px var(--mono);padding:4px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .browser video,.browser img{display:block;width:100%;height:auto}
+  .phone{width:min(100%,340px);margin:0 auto;border-radius:38px;padding:16px 9px 12px;background:linear-gradient(160deg,#2a2e3a,#151821 60%);border:1px solid #3a3f4d;box-shadow:0 24px 60px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.03) inset;position:relative}
+  .phone::before{content:'';position:absolute;left:50%;top:6px;transform:translateX(-50%);width:30%;height:7px;border-radius:99px;background:#0b0c11;box-shadow:0 0 0 1px #3a3f4d inset}
+  .phone .screen{border-radius:28px;overflow:hidden;background:#000;position:relative;aspect-ratio:390/844}
+  .phone .screen video,.phone .screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+  .pane.mobile .browser{display:none}
+  .pane.mobile-only .browser{display:none}
+
+  .chapters{display:flex;gap:8px;overflow-x:auto;padding:12px 2px 2px;scrollbar-width:thin}
+  .chapters button{flex:none;border:1px solid var(--line);background:var(--panel-2);color:var(--muted);border-radius:9px;padding:7px 11px;font-size:12.5px;font-weight:600;display:inline-flex;gap:8px;align-items:center;transition:border-color .15s,color .15s}
+  .chapters button:hover{color:var(--text);border-color:var(--accent)}
+  .chapters button.on{border-color:var(--accent);color:var(--text);background:var(--accent-soft)}
+  .chapters button span{color:var(--dim);font-variant-numeric:tabular-nums;font-weight:500}
+
+  /* screenshots */
+  .shots{display:grid;gap:20px}
+  .shots.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  @media (max-width:900px){.shots.two{grid-template-columns:1fr}}
+  .shot .label{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+  .shot .label b{font-size:13px;font-weight:700}
+  .shot .label small{color:var(--dim);font-size:12px}
+  .pane.mobile .shots.two{grid-template-columns:1fr}
+  .scrollbox{border:1px solid var(--line-2);border-radius:12px;background:var(--panel-2);max-height:640px;overflow:auto;scrollbar-width:thin}
+  .scrollbox img{display:block;width:100%;height:auto}
+  .shot.mobile .scrollbox{max-height:640px}
+  .shot.mobile img{width:auto;max-width:100%;margin:0 auto}
+
+  /* pages list */
+  .pages{display:flex;flex-direction:column;gap:10px}
+  .page{display:grid;grid-template-columns:40px 1fr auto;gap:14px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2)}
+  .page .n{width:40px;height:40px;border-radius:10px;background:var(--accent-soft);color:var(--accent-2);font-weight:800;display:grid;place-items:center;font-size:15px}
+  .page b{display:block;font-size:14px}
+  .page small{color:var(--muted);font-size:12.5px;word-break:break-all}
+  .page .meta{color:var(--dim);font-size:12px;white-space:nowrap;text-align:right}
+
+  .downloads{display:flex;flex-wrap:wrap;gap:10px 24px;margin-top:16px;align-items:flex-start}
+  .dl-group{display:flex;flex-direction:column;gap:7px}
+  .dl-group>small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .dl-group>div{display:flex;flex-wrap:wrap;gap:8px}
+  .empty{padding:64px 24px;text-align:center;color:var(--muted)}
+  .empty svg{width:56px;height:56px;color:var(--dim);margin-bottom:12px}
+  .empty h3{margin:0 0 6px;color:var(--text);font-size:17px}
+  .empty p{margin:0 auto;max-width:420px;font-size:13px}
+  .warnbox{margin:16px 20px 0;padding:10px 12px;border:1px solid rgba(251,191,36,.35);background:rgba(251,191,36,.08);color:#fde68a;border-radius:10px;font-size:12.5px}
+
+  /* history */
+  .history{margin-top:24px}
+  .row{display:grid;grid-template-columns:minmax(0,1.4fr) auto auto auto auto;gap:14px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .15s}
+  .row:last-child{border-bottom:0}
+  .row:hover{background:var(--panel-2)}
+  .row.on{background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent) inset}
+  .row .name{min-width:0}
+  .row .name b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .name small{color:var(--muted);font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;border-radius:999px;padding:4px 9px;letter-spacing:.02em}
+  .pill i{width:6px;height:6px;border-radius:50%;background:currentColor;display:block}
+  .pill.completed{background:rgba(52,211,153,.12);color:var(--ok)}
+  .pill.running{background:rgba(251,191,36,.12);color:var(--warn)}
+  .pill.failed{background:rgba(248,113,113,.12);color:var(--bad)}
+  .pill.queued,.pill.cancelled{background:var(--panel-2);color:var(--muted)}
+  .row time{color:var(--dim);font-size:12px;white-space:nowrap}
+  .row .devs{color:var(--muted);font-size:12px;white-space:nowrap}
+  @media (max-width:720px){.row{grid-template-columns:minmax(0,1fr) auto auto}.row .devs,.row time{display:none}}
+
+  /* director plan */
+  .plan{padding:22px 24px}
+  .plan-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 20px;margin-bottom:18px}
+  .director{display:flex;gap:14px;flex:1 1 320px;min-width:0}
+  .director .avatar{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#6366f1,#22d3ee);color:#fff;font-weight:800;display:grid;place-items:center;flex:none;font-size:18px}
+  .director .who{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .director p{margin:4px 0 0;color:var(--text);font-size:15px;line-height:1.45}
+  .plan .actions{display:flex;gap:10px;align-items:center}
+  .plan .actions .primary{width:auto;padding:11px 18px}
+  .scenes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .scene{display:grid;grid-template-columns:auto 1fr;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2);transition:opacity .2s,border-color .2s}
+  .scene.off{opacity:.5}
+  .scene .pick{display:flex;align-items:center;gap:10px;cursor:pointer}
+  .scene .pick input{width:16px;height:16px;accent-color:var(--accent);margin:0}
+  .scene .n{width:30px;height:30px;border-radius:9px;background:var(--accent-soft);color:var(--accent-2);font-weight:800;display:grid;place-items:center;font-size:13px}
+  .scene .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+  .scene b{font-size:14.5px}
+  .kind{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 8px}
+  .scene .steps{margin-top:6px;color:var(--muted);font-size:12.5px;line-height:1.5}
+  .scene .steps i{font-style:normal;color:var(--dim);margin:0 4px}
+  .scene details{margin-top:8px;font-size:12.5px;color:var(--muted)}
+  .scene details summary{cursor:pointer;color:var(--accent-2);font-weight:600;list-style:none;display:inline}
+  .scene details summary::before{content:'▸ '} .scene details[open] summary::before{content:'▾ '}
+  .scene details p{margin:6px 0 0}
+  .scene details p span{display:inline-block;font-size:10px;font-weight:800;color:var(--dim);width:26px;letter-spacing:.05em}
+  .skipped{margin-top:16px;font-size:12.5px;color:var(--muted)}
+  .skipped summary{cursor:pointer;color:var(--accent-2);font-weight:600}
+  .skipped ul{margin:8px 0 0;padding-left:18px;display:grid;gap:4px}
+  .seg.small button{padding:6px 10px;font-size:12px}
+  .quality{margin:16px 20px 0;padding:10px 12px;border:1px solid rgba(96,165,250,.35);background:rgba(96,165,250,.08);color:#bfdbfe;border-radius:10px;font-size:12.5px}
+
+  /* toasts */
+  .toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:50}
+  .toast{background:#1b1e28;border:1px solid var(--line-2);border-left:3px solid var(--accent);color:var(--text);padding:10px 14px;border-radius:10px;font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,.45);animation:slide .2s ease-out;max-width:360px}
+  .toast.bad{border-left-color:var(--bad)}
+  @keyframes slide{from{transform:translateY(8px);opacity:0}}
+  .note{font-size:12px;color:var(--dim);margin-top:-6px}
+
+  /* running state */
+  .live{padding:36px 24px;max-width:680px;margin:0 auto}
+  .live-head{display:flex;align-items:center;gap:20px;margin-bottom:14px}
+  .live-head h2{margin:0 0 4px;font-size:20px;font-weight:700;color:var(--text);word-break:break-all;text-transform:none;letter-spacing:-.01em}
+  .live-head .url-line{font-size:13px;color:var(--muted)}
+  .bigpct{font-size:44px;font-weight:800;letter-spacing:-.03em;color:var(--text);line-height:1;font-variant-numeric:tabular-nums}
+  .bigpct small{font-size:20px;color:var(--muted);font-weight:700}
+  .track.big{height:8px;border-radius:99px;background:var(--panel-2);overflow:hidden;margin-bottom:22px}
+  .track.big .fill{height:100%;background:linear-gradient(90deg,var(--accent),#22d3ee);border-radius:99px;transition:width .4s ease}
+  .stages{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+  .stages li{display:flex;align-items:center;gap:14px;padding:9px 10px;border-radius:10px;color:var(--dim);transition:background .2s,color .2s}
+  .stages li i{width:26px;height:26px;border-radius:50%;border:2px solid var(--line-2);flex:none;display:grid;place-items:center;position:relative}
+  .stages li b{display:block;font-size:14px;font-weight:600}
+  .stages li small{font-size:12px}
+  .stages li.done{color:var(--muted)}
+  .stages li.done i{border-color:var(--ok);background:var(--ok)}
+  .stages li.done i::after{content:'';width:7px;height:4px;border-left:2px solid #0b0c11;border-bottom:2px solid #0b0c11;transform:rotate(-45deg) translate(0,-1px)}
+  .stages li.on{background:var(--panel-2);color:var(--text)}
+  .stages li.on i{border-color:var(--accent);animation:ring 1.2s ease-in-out infinite}
+  .stages li.on b{color:var(--text)}
+  @keyframes ring{50%{box-shadow:0 0 0 5px var(--accent-soft)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="logo">
+      <svg class="mark" width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path class="c1" d="M3 9V5a2 2 0 0 1 2-2h4"/><path class="c2" d="M17 3h4a2 2 0 0 1 2 2v4"/><path class="c3" d="M23 17v4a2 2 0 0 1-2 2h-4"/><path class="c4" d="M9 23H5a2 2 0 0 1-2-2v-4"/><circle cx="13" cy="13" r="3" fill="#6366f1" stroke="none"/></svg>
+      <span>rawi<span class="dot">.</span></span>
+    </div>
+    <div class="tagline">Give it a website. Rawi explores it, directs a demo and narrates it — in English or Arabic.</div>
+    <div class="status" id="status"><span class="dot"></span><span id="statusText">Ready</span></div>
+  </div>
+</header>
+
+<div class="wrap">
+<main>
+  <section class="card form" aria-labelledby="formTitle">
+    <div>
+      <h1 id="formTitle">New project</h1>
+      <p class="lead">Rawi reads your site, proposes scenes, and films them in a desktop and a mobile browser.</p>
+    </div>
+    <form id="captureForm" autocomplete="off">
+      <div class="field" style="margin-bottom:18px">
+        <label for="url">Website address</label>
+        <div class="url"><span>https://</span><input id="url" name="url" placeholder="yoursite.com" required spellcheck="false" inputmode="url"></div>
+        <p class="hint">Public sites only, unless you enable local addresses. Rawi never submits forms or follows links that leave your site.</p>
+      </div>
+      <div class="field" style="margin-bottom:18px">
+        <label>Viewports</label>
+        <div class="seg accent" id="deviceSeg">
+          <button type="button" data-v="desktop"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5"/></svg>Desktop</button>
+          <button type="button" data-v="mobile"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12.5h2"/></svg>Mobile</button>
+          <button type="button" data-v="both" class="on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="10" height="8" rx="1.5"/><rect x="11" y="7" width="3.5" height="7.5" rx="1"/></svg>Both</button>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:18px">
+        <label>Direction</label>
+        <div class="seg accent" id="modeSeg">
+          <button type="button" data-v="directed" class="on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5 13 8l-4.6 1.3L7 14z"/></svg>Directed demo</button>
+          <button type="button" data-v="scroll"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5v11M4.5 10 8 13.5 11.5 10"/></svg>Scroll-through</button>
+        </div>
+        <p class="hint" id="modeHint">Rawi looks for switches, themes, tabs and navigation worth showing, and asks you to approve the scenes before recording.</p>
+      </div>
+      <div class="field" style="margin-bottom:18px" id="narrationField">
+        <label>Narration</label>
+        <div class="seg" id="narrSeg">
+          <button type="button" data-v="en" class="on">English</button>
+          <button type="button" data-v="ar">العربية</button>
+          <button type="button" data-v="none">None</button>
+        </div>
+        <select id="voice" class="select" aria-label="Voice"></select>
+      </div>
+      <div class="field" style="margin-bottom:18px">
+        <label for="pages">Pages to visit <span style="color:var(--dim);font-weight:500">(entry page + main menu links)</span></label>
+        <div class="stepper">
+          <button type="button" id="pagesDown" aria-label="Fewer pages">−</button>
+          <output id="pagesOut">3</output>
+          <button type="button" id="pagesUp" aria-label="More pages">+</button>
+        </div>
+      </div>
+      <div class="checks" style="margin-bottom:20px">
+        <label class="check"><input type="checkbox" id="allowPrivate"><span><b>Allow local addresses</b><small>For localhost or staging sites on your network (e.g. localhost:3000).</small></span></label>
+        <label class="check"><input type="checkbox" id="vertical"><span><b>Also make a 9:16 social cut</b><small>Mobile video in a phone shape on a blurred background, for Reels and Shorts.</small></span></label>
+      </div>
+      <button class="primary" type="submit" id="submitBtn">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.6v4.8L10.6 8z" fill="currentColor" stroke="none"/></svg>
+        <span id="submitLabel">Direct my demo</span>
+      </button>
+    </form>
+    <div class="progress" id="progress">
+      <div class="track"><div class="fill" id="progressFill"></div></div>
+      <div class="msg"><span id="progressMsg">Starting…</span><b id="progressPct">0%</b></div>
+    </div>
+    <p class="note">Videos are MP4 (H.264) with narration where selected; screenshots are full-resolution PNG. A directed demo of five scenes takes about two minutes.</p>
+  </section>
+
+  <section class="card result" id="resultCard" aria-live="polite">
+    <div id="resultBody"></div>
+  </section>
+</main>
+
+<section class="card history" aria-labelledby="historyTitle">
+  <div class="card-head"><h2 id="historyTitle">History</h2><span id="historyCount" style="color:var(--dim);font-size:12px"></span></div>
+  <div id="historyBody"></div>
+</section>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const fmtTime = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)}s`);
+  const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const DEMO = window.SITEREEL_DEMO || null;
+
+  const state = {
+    jobs: [],
+    current: null,
+    view: localStorage.getItem('sr.view') || 'desktop',
+    tab: localStorage.getItem('sr.tab') || 'video',
+    page: 0,
+    pages: Number(localStorage.getItem('sr.pages')) || 3,
+    source: null,
+    busy: false,
+  };
+
+  /* ---------- API (live server or embedded demo) ---------- */
+  async function api(path, options = {}) {
+    if (DEMO) {
+      if (path === '/api/jobs' && !options.method) return { jobs: [DEMO.job] };
+      if (options.method === 'POST') throw new Error('This is a static preview of the dashboard. Run Rawi locally (npm start) to capture your own sites.');
+      if (path.startsWith('/api/jobs/')) return { job: DEMO.job };
+      return {};
+    }
+    const res = await fetch(path, { headers: { 'content-type': 'application/json', ...(options.headers || {}) }, ...options });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+    return body;
+  }
+  const media = (job, rel) => (DEMO ? DEMO.media[rel] || '' : `/api/jobs/${job.id}/media/${rel}`);
+
+  /* ---------- toasts ---------- */
+  function toast(message, bad = false) {
+    const el = document.createElement('div');
+    el.className = `toast${bad ? ' bad' : ''}`;
+    el.textContent = message;
+    $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), 5200);
+  }
+
+  /* ---------- form ---------- */
+  const segClick = (seg, after) => {
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      after?.();
+    });
+  };
+  const deviceSeg = $('#deviceSeg');
+  const modeSeg = $('#modeSeg');
+  const narrSeg = $('#narrSeg');
+  const voiceSel = $('#voice');
+  const statevoices = { en: [], ar: [] };
+  segClick(deviceSeg);
+  const modeOf = () => modeSeg.querySelector('button.on').dataset.v;
+  const narrOf = () => narrSeg.querySelector('button.on').dataset.v;
+  const fillVoices = () => {
+    const lang = narrOf();
+    const list = statevoices[lang] || [];
+    voiceSel.innerHTML = list.length
+      ? list.map((v, i) => `<option value="${esc(v.name)}" ${i === 0 ? 'selected' : ''}>${esc(v.label)}</option>`).join('')
+      : `<option value="">Default ${lang === 'ar' ? 'Arabic' : 'English'} voice</option>`;
+  };
+  const syncForm = () => {
+    const directed = modeOf() === 'directed';
+    $('#narrationField').style.display = directed ? '' : 'none';
+    $('#modeHint').textContent = directed
+      ? 'Rawi looks for switches, themes, tabs and navigation worth showing, and asks you to approve the scenes before recording.'
+      : 'Films each page from top to bottom, with a caption for every page.';
+    $('#submitLabel').textContent = directed ? 'Plan my demo' : 'Capture site';
+    fillVoices();
+  };
+  segClick(modeSeg, syncForm);
+  segClick(narrSeg, fillVoices);
+  syncForm();
+  const clampPages = (n) => Math.max(1, Math.min(5, n));
+  const setPages = (n) => {
+    state.pages = clampPages(n);
+    $('#pagesOut').textContent = state.pages;
+    localStorage.setItem('sr.pages', state.pages);
+  };
+  $('#pagesDown').addEventListener('click', () => setPages(state.pages - 1));
+  $('#pagesUp').addEventListener('click', () => setPages(state.pages + 1));
+  setPages(state.pages);
+
+  $('#captureForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (state.busy) return;
+    const url = $('#url').value.trim();
+    if (!url) return $('#url').focus();
+    const v = deviceSeg.querySelector('button.on').dataset.v;
+    const devices = v === 'both' ? ['desktop', 'mobile'] : [v];
+    const mode = modeOf();
+    const narration = narrOf();
+    state.busy = true;
+    $('#submitBtn').disabled = true;
+    try {
+      const { job } = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ url, devices, maxPages: state.pages, allowPrivate: $('#allowPrivate').checked, vertical: $('#vertical').checked, mode, narration: mode === 'directed' ? narration : 'none', voice: voiceSel.value || undefined }) });
+      toast(mode === 'directed' ? `Reading ${url} and planning scenes…` : `Capturing ${url}…`);
+      await selectJob(job.id, true);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      state.busy = false;
+      $('#submitBtn').disabled = false;
+    }
+  });
+
+  /* ---------- status ---------- */
+  function setStatus(text, busy) {
+    $('#statusText').textContent = text;
+    $('#status').classList.toggle('busy', !!busy);
+    document.body.classList.toggle('busy', !!busy);
+  }
+
+  /* ---------- job selection + live events ---------- */
+  function upsert(job) {
+    const i = state.jobs.findIndex((j) => j.id === job.id);
+    const merged = i >= 0 ? { ...state.jobs[i], ...job } : job;
+    if (i >= 0) state.jobs[i] = merged;
+    else state.jobs.unshift(merged);
+    if (state.current && state.current.id === job.id) {
+      state.current = merged;
+      renderResult();
+      renderProgress();
+    }
+    renderHistory();
+  }
+
+  async function selectJob(id, live) {
+    if (state.source) state.source.close();
+    try {
+      const { job } = await api(`/api/jobs/${id}`);
+      upsert(job);
+      state.current = state.jobs.find((j) => j.id === id) || job;
+      state.page = 0;
+      renderResult();
+      renderProgress();
+      renderHistory();
+      if (!DEMO && (live || ['queued', 'running'].includes(state.current.status))) {
+        const es = new EventSource(`/api/jobs/${id}/events`);
+        es.addEventListener('job', (e) => upsert(JSON.parse(e.data)));
+        es.onerror = () => es.close();
+        state.source = es;
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  function renderProgress() {
+    const job = state.current;
+    const box = $('#progress');
+    const active = job && ['queued', 'running'].includes(job.status);
+    box.classList.toggle('show', !!active);
+    if (!active) return setStatus(state.jobs.some((j) => j.status === 'running') ? 'Recording' : 'Ready', state.jobs.some((j) => j.status === 'running'));
+    $('#progressFill').style.width = `${Math.round(job.progress * 100)}%`;
+    $('#progressPct').textContent = `${Math.round(job.progress * 100)}%`;
+    $('#progressMsg').textContent = job.message || job.stage;
+    setStatus(job.status === 'queued' ? 'Queued' : 'Recording', true);
+  }
+
+  /* ---------- result rendering ---------- */
+  const available = (job) => {
+    const d = job.manifest?.devices || {};
+    return ['desktop', 'mobile'].filter((k) => d[k] && d[k].status === 'done');
+  };
+
+  const stepLabel = (st) => (st.action === 'click' ? `Click “${st.label}”` : st.action === 'scroll' ? `Scroll ${st.to}` : st.action === 'type' ? `Type “${st.text}”` : st.action === 'press' ? `Press ${st.key}` : `Hold ${(st.ms / 1000).toFixed(1)}s`);
+
+  function runningState(job) {
+    const devices = job.input?.devices || ['desktop', 'mobile'];
+    const directed = job.input?.mode === 'directed';
+    const stages = [
+      ['discover', 'Reading the site', directed ? 'Finding what is worth showing' : 'Finding the main pages'],
+      ...(directed && job.input.narration !== 'none' ? [['narrate', 'Writing the narration', `${job.input.narration === 'ar' ? 'Arabic' : 'English'} voice-over for every scene`]] : []),
+      ...devices.map((d) => [`record:${d}`, directed ? `Directing ${d}` : `Recording ${d}`, directed ? 'Clicking, switching and scrolling with a cursor' : 'Scrolling each page in a real browser']),
+      ...devices.map((d) => [`edit:${d}`, `Editing the ${d} cut`, 'Title card, captions, zooms and narration']),
+    ];
+    const active = Math.max(0, stages.findIndex(([key]) => key === job.stage));
+    return `<div class="live">
+      <div class="live-head">
+        <div><h2>${esc(job.input?.url || 'Working')}</h2><div class="url-line"><span>${job.status === 'queued' ? 'Waiting for the browser…' : esc(job.message)}</span></div></div>
+        <div class="bigpct">${Math.round(job.progress * 100)}<small>%</small></div>
+      </div>
+      <div class="track big"><div class="fill" style="width:${Math.round(job.progress * 100)}%"></div></div>
+      <ol class="stages">${stages.map(([key, title, sub], i) => `<li class="${i < active ? 'done' : i === active && job.status === 'running' ? 'on' : ''}"><i></i><div><b>${title}</b><small>${sub}</small></div></li>`).join('')}</ol>
+    </div>`;
+  }
+
+  function planState(job) {
+    const plan = job.plan;
+    if (!plan) return emptyState();
+    const scenes = plan.scenes || [];
+    return `<div class="plan">
+      <div class="plan-head">
+        <div class="director"><div class="avatar">R</div><div><div class="who">Rawi · your director</div><p>${esc(plan.notes[0] || '')}</p></div></div>
+        <div class="actions"><button type="button" class="primary" id="approveBtn">Record ${scenes.length} scenes</button></div>
+      </div>
+      <ol class="scenes">${scenes.map((sc, i) => `<li class="scene" data-id="${esc(sc.id)}">
+        <label class="pick"><input type="checkbox" checked aria-label="Include scene"><span class="n">${i + 1}</span></label>
+        <div class="body">
+          <div class="top"><b>${esc(sc.title)}</b><span class="kind">${esc(sc.kind)}</span></div>
+          <div class="steps">${sc.steps.map(stepLabel).join(' <i>→</i> ')}</div>
+          <details><summary>Narration</summary><p><span>EN</span>${esc(sc.narration?.en || '')}</p><p><span>AR</span>${esc(sc.narration?.ar || '')}</p></details>
+        </div></li>`).join('')}</ol>
+      ${plan.skipped?.length ? `<details class="skipped"><summary>Left out for safety (${plan.skipped.length})</summary><ul>${plan.skipped.map((k) => `<li><b>${esc(k.label)}</b> — ${esc(k.reason)}</li>`).join('')}</ul></details>` : ''}
+      <p class="note" style="margin-top:14px">${esc(plan.notes.slice(1).join(' '))}</p>
+    </div>`;
+  }
+
+  function renderResult() {
+    const job = state.current;
+    const body = $('#resultBody');
+    if (!job || !job.manifest) {
+      if (job && job.status === 'planned') {
+        body.innerHTML = planState(job);
+        return;
+      }
+      if (job && ['queued', 'running'].includes(job.status)) {
+        body.innerHTML = runningState(job);
+        return;
+      }
+      if (job && job.status === 'failed') {
+        body.innerHTML = `<div class="empty"><svg viewBox="0 0 56 56" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="28" cy="28" r="20"/><path d="M28 17v13M28 37h.01"/></svg><h3>Capture failed</h3><p>${esc(job.error || job.message || 'Something went wrong.')}</p></div>`;
+        return;
+      }
+      body.innerHTML = emptyState();
+      return;
+    }
+    const m = job.manifest;
+    const devs = m.devices;
+    const avail = available(job);
+    let view = state.view;
+    if (view === 'split' && avail.length < 2) view = 'desktop';
+    if (!avail.includes(view) && view !== 'split') view = avail[0];
+    const pages = m.pages || [];
+    const d = devs.desktop;
+    const mo = devs.mobile;
+    const chips = [];
+    for (const k of avail) chips.push(chip(k === 'desktop' ? 'Desktop' : 'Mobile', `${devs[k].width} × ${devs[k].height}`, devs[k].videoDuration));
+    if (m.mode === 'directed') {
+      chips.push(chip('Directed', `${pagesOrScenes(m)} scenes`));
+      chips.push(chip('Narration', m.narration === 'ar' ? 'العربية' : m.narration === 'en' ? 'English' : 'None'));
+    } else chips.push(chip('Pages', pages.length));
+    if (m.warnings?.length) chips.push(chip('Warnings', m.warnings.length, null, true));
+
+    body.innerHTML = `
+      <div class="result-head">
+        <div class="title">
+          <h2 title="${esc(m.siteName)}">${esc(m.siteName)}</h2>
+          <div class="url-line"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url.replace(/^https?:\/\//, ''))}</a><span>·</span><span>${fmtTime(m.finishedAt)}</span></div>
+        </div>
+        <div class="chips">${chips.join('')}</div>
+      </div>
+      ${m.warnings?.length ? `<div class="warnbox">${m.warnings.map(esc).join('<br>')}</div>` : ''}
+      ${m.quality?.length ? `<div class="quality"><b>Quality check:</b> ${m.quality.map((q) => esc(q.message)).join(' · ')}</div>` : ''}
+      <div class="toolbar">
+        ${m.mode === 'directed' ? `<div class="seg small" id="narrSwitch" title="Re-edit the video with narration in another language (no re-recording)">${[['en', 'English voice'], ['ar', 'صوت عربي'], ['none', 'No voice']].map(([k, l]) => `<button type="button" data-narr="${k}" class="${m.narration === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
+        <div class="seg" id="viewSeg">
+          ${['desktop', 'mobile', 'split'].map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}" ${v === 'split' && avail.length < 2 ? 'disabled title="Capture both viewports to compare"' : ''}>${v === 'split' ? 'Side by side' : v[0].toUpperCase() + v.slice(1)}</button>`).join('')}
+        </div>
+        <div class="tabs" id="tabs">
+          ${[['video', 'Video'], ['shots', 'Screenshots'], ['pages', m.mode === 'directed' ? 'Scenes' : 'Pages']].map(([k, l]) => `<button type="button" data-tab="${k}" class="${state.tab === k ? 'on' : ''}">${l}</button>`).join('')}
+        </div>
+      </div>
+      <div class="stage" id="stage"></div>`;
+
+    $('#viewSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-view]');
+      if (!b || b.disabled) return;
+      state.view = b.dataset.view;
+      localStorage.setItem('sr.view', state.view);
+      renderResult();
+    });
+    $('#narrSwitch')?.addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-narr]');
+      if (!b || state.busy) return;
+      state.busy = true;
+      try {
+        await api(`/api/jobs/${m.id}/render`, { method: 'POST', body: JSON.stringify({ narration: b.dataset.narr, voice: b.dataset.narr === 'none' ? undefined : statevoices[b.dataset.narr]?.[0]?.name }) });
+        toast(b.dataset.narr === 'none' ? 'Re-editing without narration…' : `Re-editing with ${b.dataset.narr === 'ar' ? 'Arabic' : 'English'} narration (no re-recording)…`);
+        await selectJob(m.id, true);
+      } catch (err) { toast(err.message, true); }
+      finally { state.busy = false; }
+    });
+    $('#tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tab]');
+      if (!b) return;
+      state.tab = b.dataset.tab;
+      localStorage.setItem('sr.tab', state.tab);
+      renderResult();
+    });
+
+    const stage = $('#stage');
+    if (state.tab === 'video') stage.innerHTML = videoStage(view, avail, devs);
+    else if (state.tab === 'shots') stage.innerHTML = shotsStage(view, avail, devs);
+    else stage.innerHTML = m.mode === 'directed' ? scenesStage(Object.values(devs).find((d) => d.scenes?.length)?.scenes ?? []) : pagesStage(pages, devs);
+
+    stage.querySelectorAll('video').forEach((v) => {
+      const key = v.dataset.dev;
+      const chapters = devs[key]?.chapters || [];
+      const list = stage.querySelector(`[data-chapters="${key}"]`);
+      const sync = () => {
+        if (!list) return;
+        const t = v.currentTime + 0.05;
+        let on = 0;
+        chapters.forEach((c, i) => { if (t >= c.start) on = i; });
+        list.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === on));
+      };
+      v.addEventListener('timeupdate', sync);
+      list?.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-t]');
+        if (!b) return;
+        v.currentTime = Number(b.dataset.t);
+        v.play().catch(() => {});
+      });
+    });
+    stage.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch { toast('Could not copy the link', true); }
+    }));
+  }
+
+  const pagesOrScenes = (m) => (m.mode === 'directed' ? (Object.values(m.devices).find((d) => d.scenes?.length)?.scenes.length ?? 0) : (m.pages || []).length);
+  const chip = (label, value, duration, warn) => `<span class="chip${warn ? ' warn' : ''}"><span class="dot"></span>${esc(label)}${value != null ? ` · ${esc(value)}` : ''}${duration ? ` · ${fmtSec(duration)}` : ''}</span>`;
+
+  function emptyState() {
+    return `<div class="empty">
+      <svg viewBox="0 0 56 56" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="9" width="44" height="30" rx="4"/><path d="M6 16h44M11 12.5h.01M15 12.5h.01M19 12.5h.01M22 46h12M28 39v7"/><rect x="34" y="26" width="16" height="22" rx="3" fill="#0b0c11"/></svg>
+      <h3>No capture selected</h3>
+      <p>Paste a website address on the left and press <b>Capture site</b>. The result appears here with a desktop/mobile switch.</p>
+    </div>`;
+  }
+
+  function browserFrame(inner, address) {
+    return `<div class="browser"><div class="chrome"><i></i><i></i><i></i></div><div class="addr">${esc(address)}</div>${inner}</div>`;
+  }
+  const phoneFrame = (inner) => `<div class="phone"><div class="screen">${inner}</div></div>`;
+  const videoEl = (dev, devName, label) => `<video controls playsinline preload="metadata" poster="${media(state.current, dev.files.poster)}" data-dev="${devName}" aria-label="${esc(label)} walkthrough"><source src="${media(state.current, dev.files.video)}" type="video/mp4"></video>`;
+  const chaptersEl = (dev, devName) => `<div class="chapters" data-chapters="${devName}">${dev.chapters.map((c, i) => `<button type="button" data-t="${c.start}">${esc(c.title)} <span>${fmtClock(c.start)}</span></button>`).join('')}</div>`;
+  const downloadLinks = (dev) => {
+    const items = [
+      ['Walkthrough video (MP4)', dev.files.video],
+      dev.files.vertical && ['9:16 social cut (MP4)', dev.files.vertical],
+      ['Above the fold (PNG)', dev.files.hero],
+      ['Full page (PNG)', dev.files.full],
+      dev.files.social && ['Social card 1200×630 (JPG)', dev.files.social],
+    ].filter(Boolean);
+    return items.map(([l, f]) => `<a class="ghost" href="${media(state.current, f)}" download><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.5v8m0 0 3-3m-3 3-3-3M2.5 13.5h11"/></svg>${l}</a>`).join('');
+  };
+  const downloadsEl = (dev) => `<div class="downloads">${downloadLinks(dev)}</div>`;
+  const downloadGroups = (devs) => `<div class="downloads">${devs.map((d) => `<div class="dl-group"><small>${d.label}</small><div>${downloadLinks(d)}</div></div>`).join('')}</div>`;
+
+  function videoStage(view, avail, devs) {
+    const address = state.current.manifest.url;
+    if (!avail.length) return `<div class="empty"><h3>Nothing was recorded</h3><p>${esc(Object.values(devs).map((d) => d.error).filter(Boolean).join(' ') || 'The capture produced no video.')}</p></div>`;
+    const pane = (k) => {
+      const d = devs[k];
+      const inner = k === 'desktop' ? browserFrame(videoEl(d, k, d.label), address) : phoneFrame(videoEl(d, k, d.label));
+      return `<div class="pane ${k}"><div class="label">${d.label} <em>${d.width} × ${d.height} · ${fmtSec(d.videoDuration)}</em></div>${inner}${chaptersEl(d, k)}</div>`;
+    };
+    if (view === 'split') return `<div class="split on">${pane('desktop')}${pane('mobile')}</div>${downloadGroups([devs.desktop, devs.mobile])}`;
+    return `${pane(view)}${downloadsEl(devs[view])}`;
+  }
+
+  function shotsStage(view, avail, devs) {
+    if (!avail.length) return `<div class="empty"><h3>No screenshots</h3><p>The pages could not be loaded.</p></div>`;
+    const shot = (k) => {
+      const d = devs[k];
+      const page = d.pages[state.page] || d.pages[0];
+      const hero = media(state.current, page?.screenshots?.hero || d.files.hero);
+      const full = media(state.current, page?.screenshots?.full || d.files.full);
+      const frame = (src) => (k === 'desktop' ? browserFrame(`<img src="${src}" alt="${esc(page?.caption || 'Screenshot')}">`, state.current.manifest.url) : phoneFrame(`<img src="${src}" alt="${esc(page?.caption || 'Screenshot')}">`));
+      return `<div class="shots two">
+        <div class="shot ${k}"><div class="label"><b>Above the fold</b><small>What visitors see first</small></div>${frame(hero)}</div>
+        <div class="shot ${k}"><div class="label"><b>Full page</b><small>${page?.scrollHeight ? `${page.scrollHeight.toLocaleString()} px tall` : ''}</small></div><div class="scrollbox"><img src="${full}" alt="Full page screenshot" loading="lazy"></div></div>
+      </div>`;
+    };
+    const pager = pagesPager(devs);
+    const list = view === 'split' ? ['desktop', 'mobile'] : [view];
+    return `${pager}<div class="split ${view === 'split' ? 'on' : ''}">${list.map((k) => `<div class="pane ${k}"><div class="label">${devs[k].label} <em>${devs[k].width} × ${devs[k].height}</em></div>${shot(k)}</div>`).join('')}</div>${downloadGroups(list.map((k) => devs[k]))}`;
+  }
+
+  function pagesPager(devs) {
+    const pages = state.current.manifest.pages || [];
+    if (pages.length < 2) return '';
+    return `<div class="chapters" style="margin-bottom:16px">${pages.map((p, i) => `<button type="button" data-page="${i}" class="${i === state.page ? 'on' : ''}">${i + 1}. ${esc(p.title || p.url)} <span>${esc(new URL(p.url).pathname)}</span></button>`).join('')}</div>`;
+  }
+
+  function pagesStage(pages, devs) {
+    if (!pages.length) return `<div class="empty"><h3>No pages</h3><p>Nothing was recorded.</p></div>`;
+    const first = Object.values(devs).find((d) => d.pages?.length);
+    return `<div class="pages">${pages.map((p, i) => {
+      const rec = first?.pages.find((x) => (x.finalUrl || x.url) === p.url) || first?.pages[i] || {};
+      return `<div class="page"><div class="n">${i + 1}</div><div><b>${esc(p.title || p.url)}</b><small><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a></small>${rec.headings?.length ? `<small style="display:block;margin-top:4px;color:var(--dim)">${rec.headings.slice(0, 4).map((h) => esc(h.text)).join(' · ')}</small>` : ''}</div><div class="meta">${rec.scrollHeight ? `${rec.scrollHeight.toLocaleString()} px<br>` : ''}${rec.headings?.length ? `${rec.headings.length} headings` : ''}</div></div>`;
+    }).join('')}</div>`;
+  }
+
+  function scenesStage(scenes) {
+    if (!scenes.length) return `<div class="empty"><h3>No scenes</h3><p>Nothing was recorded.</p></div>`;
+    return `<div class="pages">${scenes.map((sc, i) => `<div class="page"><div class="n">${i + 1}</div><div><b>${esc(sc.title)}</b><small>${sc.actionStart != null ? `${fmtClock(sc.actionStart)} → ${fmtClock(sc.actionEnd)} in the raw recording` : 'not recorded'}${sc.focus ? ` · zoom on ${sc.focus.x}, ${sc.focus.y}` : ''}${sc.narrationDuration ? ` · narration ${fmtSec(sc.narrationDuration)}` : ''}</small>${sc.error ? `<small style="display:block;margin-top:4px;color:var(--warn)">${esc(sc.error)}</small>` : ''}</div><div class="meta">${sc.url ? `<a href="${esc(sc.url)}" target="_blank" rel="noopener">page</a>` : ''}</div></div>`).join('')}</div>`;
+  }
+
+  $('#resultCard').addEventListener('click', async (e) => {
+    const scene = e.target.closest('.scene');
+    if (scene && e.target.type === 'checkbox') scene.classList.toggle('off', !e.target.checked);
+    const approve = e.target.closest('#approveBtn');
+    if (approve && state.current && !state.busy) {
+      const ids = Array.from($('#resultBody').querySelectorAll('.scene')).filter((li) => li.querySelector('input').checked).map((li) => li.dataset.id);
+      if (!ids.length) return toast('Choose at least one scene to record.', true);
+      state.busy = true;
+      approve.disabled = true;
+      try {
+        await api(`/api/jobs/${state.current.id}/approve`, { method: 'POST', body: JSON.stringify({ sceneIds: ids }) });
+        toast(`Recording ${ids.length} scene${ids.length === 1 ? '' : 's'}…`);
+        await selectJob(state.current.id, true);
+      } catch (err) { toast(err.message, true); }
+      finally { state.busy = false; }
+      return;
+    }
+    const b = e.target.closest('button[data-page]');
+    if (!b) return;
+    state.page = Number(b.dataset.page);
+    renderResult();
+  });
+
+  /* ---------- history ---------- */
+  function renderHistory() {
+    const body = $('#historyBody');
+    $('#historyCount').textContent = state.jobs.length ? `${state.jobs.length} capture${state.jobs.length === 1 ? '' : 's'}` : '';
+    if (!state.jobs.length) {
+      body.innerHTML = `<div class="empty" style="padding:28px"><p>No captures yet. Your history appears here.</p></div>`;
+      return;
+    }
+    body.innerHTML = state.jobs.slice(0, 30).map((j) => {
+      const devices = (j.manifest ? Object.values(j.manifest.devices).filter((d) => d.status === 'done').map((d) => d.label).join(' + ') : (j.input?.devices || []).map((d) => d[0].toUpperCase() + d.slice(1)).join(' + ')) + (j.input?.mode === 'directed' ? ' · directed' : '');
+      return `<div class="row ${state.current?.id === j.id ? 'on' : ''}" data-id="${j.id}">
+        <div class="name"><b>${esc(j.manifest?.siteName || j.input?.url || j.id)}</b><small>${esc(j.error || j.manifest?.url || j.input?.url || '')}</small></div>
+        <span class="devs">${esc(devices)}</span>
+        <span class="pill ${j.status}"><i></i>${j.status === 'running' ? `${Math.round(j.progress * 100)}%` : j.status}</span>
+        <time>${fmtTime(j.createdAt)}</time>
+        <button type="button" class="ghost danger" data-del="${j.id}" title="Delete capture" ${j.status === 'running' ? 'disabled' : ''}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4.5h10M6.5 4.5v-1a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1M4.5 4.5l.7 8.5a1 1 0 0 0 1 .9h3.6a1 1 0 0 0 1-.9l.7-8.5"/></svg></button>
+      </div>`;
+    }).join('');
+  }
+
+  $('#historyBody').addEventListener('click', async (e) => {
+    const del = e.target.closest('button[data-del]');
+    if (del) {
+      e.stopPropagation();
+      if (!confirm('Delete this capture and its files?')) return;
+      try {
+        await api(`/api/jobs/${del.dataset.del}`, { method: 'DELETE' });
+        state.jobs = state.jobs.filter((j) => j.id !== del.dataset.del);
+        if (state.current?.id === del.dataset.del) state.current = null;
+        renderResult();
+        renderHistory();
+        renderProgress();
+      } catch (err) {
+        toast(err.message, true);
+      }
+      return;
+    }
+    const row = e.target.closest('.row[data-id]');
+    if (row) selectJob(row.dataset.id);
+  });
+
+  /* ---------- keyboard: 1 / 2 / 3 switch view ---------- */
+  document.addEventListener('keydown', (e) => {
+    if (e.target.matches('input,textarea') || !state.current?.manifest) return;
+    const map = { '1': 'desktop', '2': 'mobile', '3': 'split' };
+    const v = map[e.key];
+    if (v && (v !== 'split' || available(state.current).length === 2)) {
+      state.view = v;
+      localStorage.setItem('sr.view', v);
+      renderResult();
+    }
+  });
+
+  /* ---------- boot ---------- */
+  (async () => {
+    try {
+      const config = await api('/api/config').catch(() => ({}));
+      if (config.voices) { statevoices.en = config.voices.en || []; statevoices.ar = config.voices.ar || []; fillVoices(); }
+      if (config.edgeTts === false && !config.narrationConfigured?.azure && !config.narrationConfigured?.elevenlabs) {
+        narrSeg.querySelector('[data-v="none"]').click();
+        $('#narrationField').insertAdjacentHTML('beforeend', '<p class="hint">No speech service found. Run <code>pip install edge-tts</code> or set Azure / ElevenLabs keys to enable narration.</p>');
+      }
+      const { jobs } = await api('/api/jobs');
+      state.jobs = jobs;
+      renderHistory();
+      const running = jobs.find((j) => ['queued', 'running', 'planned'].includes(j.status));
+      const last = jobs.find((j) => j.status === 'completed');
+      if (running || last) await selectJob((running || last).id);
+      else renderResult();
+      renderProgress();
+      if (DEMO) toast('Static preview with a real capture of ' + DEMO.job.manifest.url + '. Run Rawi locally to direct your own sites.');
+    } catch (err) {
+      setStatus('Offline', false);
+      toast(err.message, true);
+      renderResult();
+    }
+    $('#url').focus();
+  })();
+})();
+</script>
+</body>
+</html>
