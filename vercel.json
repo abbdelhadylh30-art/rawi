@@ -4,7 +4,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://rawi-worker.up.railway.app/api/:path*"
+      "destination": "https://rawi-production-2eb5f61a.up.railway.app/api/:path*"
     }
   ],
   "outputDirectory": "."

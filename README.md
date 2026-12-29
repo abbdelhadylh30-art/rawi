@@ -110,7 +110,7 @@ Railway, step by step:
 1. Push this repository to GitHub.
 2. Railway → **New Project → Deploy from GitHub repo** and pick it. Railway reads `worker/railway.json`, which points at `worker/Dockerfile`.
 3. Add a **volume mounted at `/data`** — job history and every produced file live there.
-4. **Generate a public domain** for the service and name it `rawi-worker` (the frontend's rewrite points at `https://rawi-worker.up.railway.app`), or edit `web/vercel.json` with the URL you got.
+4. **Generate a public domain** for the service. The frontend's rewrite in `vercel.json` (repo root) must point at it — it currently targets `https://rawi-production-2eb5f61a.up.railway.app`, Railway's generated domain for the `rawi` service in the `production` environment. If you rename the service or prefer a cleaner name (e.g. generate a domain named `rawi-worker`), update the `destination` in `vercel.json` to match.
 5. Vercel → the `rawi` project → **Settings → Git** → connect `abbdelhadylh30-art/rawi`. From then on every push to `main` deploys the frontend (the deployable files live at the repo root, so no Root Directory setting is needed).
 
 Env vars the worker accepts: `RAWI_DATA_DIR` (default `/data`), `RAWI_MAX_JOBS_PER_HOUR` (default 12 per IP), `PORT` (set by the platform).
