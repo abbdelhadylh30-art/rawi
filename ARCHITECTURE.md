@@ -42,13 +42,27 @@ Every stage's output is kept in the run folder (`manifest.json`, `narration/`, `
 
 ### Where the LLM goes
 
-The plan is the seam. An LLM planner replaces `buildPlan` and returns the same `Plan` shape, which lets it:
+The plan is the seam. The scriptwriter (`src/creative/`) already sits on it: it takes the plan's scenes and writes narration from the page's own text, grounded so nothing is invented, in both English and Arabic. An LLM planner can still replace `buildPlan` itself to choose scenes from the real content (what the product *does*, not just which patterns exist) and return the same `Plan` shape.
 
-- choose scenes from the real content (what the product *does*, not just which patterns exist);
-- write narration from the page's own text, grounded so nothing is invented;
-- translate narration properly for Arabic instead of templates.
+## Creative layer
 
-The safety layer, the approval step and the executor stay exactly as they are. Of the open-source browser-agent frameworks, **Stagehand** (TypeScript, MIT, built on Playwright) is the closest fit: its `observe` step returns candidate elements for a natural-language instruction, which is what an LLM planner needs, while every action can remain a deterministic Playwright call. browser-use, Skyvern and LaVague are Python and aim at fully autonomous navigation, which is more freedom than a recorder should have. Midscene's vision-driven approach is worth borrowing later for canvas-based interfaces.
+```
+page ─► collectEvidenceInPage ─► brief ─► rules writer ─┐
+                                   │                    ├─► ground ─► Script ─► script studio ─► approve
+                                   └─► llm writer ──────┘
+Script ─► scenesWithScript ─► narrate(performance) ─► captions ─► produceVideo(style) ─► evaluateTechnical
+```
+
+| Module | Responsibility |
+| --- | --- |
+| `creative/brief.ts` | Verbatim facts from the page and what is missing; the reference for every grounding check. |
+| `creative/rules.ts` | Built-in writer: three modes, three hooks, scene lines in EN and AR, length fitting. |
+| `creative/llm.ts` | OpenAI-compatible chat access with a hard timeout, retries and JSON extraction. |
+| `creative/ground.ts` | Rejects numbers, superlatives and persuasive claims that the brief does not contain. |
+| `creative/scriptwriter.ts` | Orchestrates brief → writer → checks → `Script`; replaces ungrounded model lines with built-in ones. |
+| `creative/evaluate.ts` | Measures the rendered file and scores the technical dimension; records creative judgements. |
+
+The runner writes the script while a job is `planned`, stores the edited script on approval, and `capture.ts` feeds the script's lines to the narrator instead of the plan's placeholders. Re-edits (`/render`) reuse the raw footage with the current script. Of the open-source browser-agent frameworks, **Stagehand** (TypeScript, MIT, built on Playwright) is the closest fit: its `observe` step returns candidate elements for a natural-language instruction, which is what an LLM planner needs, while every action can remain a deterministic Playwright call. browser-use, Skyvern and LaVague are Python and aim at fully autonomous navigation, which is more freedom than a recorder should have. Midscene's vision-driven approach is worth borrowing later for canvas-based interfaces.
 
 ## The editor
 
@@ -70,13 +84,18 @@ raw ──seek──► trim ──► freeze-pad ──► zoom ──► capti
 | `azure` | $15 per 1M characters, 0.5M free per month | Same voices, official API | Production default |
 | `elevenlabs` | $0.08 per 1K characters ($0.04 Turbo) | 70–90+ languages, one voice for both | When one consistent voice matters most |
 
-Identical text and voice are cached by hash, so re-edits are instant. Arabic narration is Modern Standard Arabic in an Egyptian or Gulf voice; see `RESEARCH.md` for the comparison.
+Identical text, voice and performance are cached by hash, so re-edits are instant. Arabic narration is Modern Standard Arabic in an Egyptian or Gulf voice; see `RESEARCH.md` for the comparison.
+
+Each creative mode carries a `VoicePerformance` (rate, pitch, trailing pause) applied per provider. `edge-tts` also writes word-timed subtitles, which the editor groups into readable lines and burns in at the bottom of the frame; other providers get proportional timing. The final mix is normalised to -16 LUFS.
 
 ## Security model
 
 | Threat | Control |
 | --- | --- |
-| SSRF to internal services / cloud metadata | `assertSafeUrl` resolves DNS and rejects private ranges; every browser request passes the same check. |
+| SSRF to internal services / cloud metadata | `assertSafeUrl` resolves DNS and rejects private ranges; every browser request passes the same check. The hosted worker ignores the client's `allowPrivate` flag; only the local studio honours it. |
+| Cross-user access to captures | Every job carries the hash of a random owner token kept in the browser; list, read, media, approve, render and delete all require a matching token. |
+| Abuse of submissions | Per-address and per-owner hourly limits, counted from the forwarded client address behind Vercel and Railway; malformed requests do not consume budget. |
+| Jobs stuck after a restart | On boot, jobs left `running` are marked failed with an explanation; finished runs are pruned by count and age. |
 | Malicious site driving the local API | Server refuses non-local `Host` headers, cross-origin `Origin` on writes, and requires `application/json`. |
 | Accidental destructive actions | Planning refuses unsafe targets; the executor re-checks; approval is required; nothing is typed into forms. |
 | Credential leakage | No credentials exist in v1. Login support must inject secrets only inside the worker and never write them to the manifest. |

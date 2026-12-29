@@ -89,12 +89,31 @@ For Azure set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`; for ElevenLabs set `
 - The server binds to `127.0.0.1` and rejects requests with a foreign `Host` header or a cross-origin `Origin`.
 - The URL guard blocks private, loopback and link-local addresses (including cloud metadata IPs) before a browser is pointed at them, and re-checks every request the browser makes. **Allow local addresses** is an explicit opt-in.
 - The director never plans a click on anything that submits, sends, pays, deletes, logs in or leaves the site (external links, `tel:`, `mailto:`, WhatsApp). It never types into forms. Each click is checked again a moment before it happens.
-- In the studio, nothing is recorded until you approve the plan.
+- In the studio, nothing is recorded until you approve the plan and the script.
+- On the hosted worker, every capture belongs to the browser that created it. The studio keeps a random owner token in `localStorage` and sends it as `x-rawi-owner` (or `?o=` on media links); the worker stores only its hash, so visitors cannot list, watch or delete one another's captures. The hosted worker also ignores `allowPrivate`: only the local studio (`npm start`, bound to `127.0.0.1`) can capture local addresses.
+
+## Creative intelligence
+
+Rawi writes a script before anything is recorded, and you review it in the script studio:
+
+1. **Content brief** — the page's own words are collected verbatim (headline, description, navigation, calls to action, headings, paragraphs, list items) plus the interactions the director found. Nothing else may be used.
+2. **Three creative modes** — *Professional* (polished and concise, with a title card), *Viral-style* (fast and conversational; no title card, the hook plays over the product, subtitles and a short call to action) and *Brand story* (problem → opportunity → product → experience → resolution, at a slower pace). Each mode also sets a delivery preset for the voice (rate, pitch, trailing pause, and the longest pause kept between sentences). The editor fits every narrated scene to its line — footage is sped up to at most 2.5× and then trimmed — and joins scenes with hard cuts, so the voice and the picture stay together instead of the picture running on in silence.
+3. **Script** — three opening hooks with different angles, one spoken line per scene in English *and* Arabic, an on-screen label per scene, a call to action, a title, a description, caption copy and hashtags, all written to the target length (15–90 s).
+4. **Review and edit** — pick a hook, edit any line, change the call to action, regenerate the hooks or rewrite the whole script with a different mode, tone or audience, then record.
+
+Two writers produce the same `Script` shape:
+
+- **Built-in writer** (default, no configuration): templates in each mode with native English and Arabic, filled only with facts from the brief.
+- **Language model** (optional): any OpenAI-compatible chat endpoint — set `RAWI_LLM_BASE_URL`, `RAWI_LLM_API_KEY` and `RAWI_LLM_MODEL` (for example z.ai GLM, OpenAI or OpenRouter; a 45-second script is one call of roughly 2–3k tokens). Every line the model writes is checked against the brief: a number, superlative or persuasive claim that is not on the page causes that line to fall back to the built-in one, and the substitution is listed in the script's warnings. If the model is unreachable, the built-in writer is used and says so.
+
+### Quality card
+
+Every rendered video gets a measured technical score (frame size, frame rate, narration track, loudness, black gaps, frozen frames, web playback readiness, duration) worth 20% of the rubric. The six creative dimensions (script, hook, delivery, visual storytelling, pacing, accuracy) are shown as *needs review* until a person rates them in the studio — a clean render is never reported as a creatively successful video.
 
 ## Limits of v1
 
-- The director's judgement is rule-based. It recognises common patterns (segmented switches, theme pickers, tabs, section navigation, language toggles, carousels) and leaves the rest alone. An LLM planner can replace `buildPlan` to write better scenes and copy; see `ARCHITECTURE.md`.
-- Narration text is templated. Arabic narration in particular does not translate page content; it describes the scene.
+- The director's judgement is rule-based. It recognises common patterns (segmented switches, theme pickers, tabs, section navigation, language toggles, carousels) and leaves the rest alone. An LLM planner can replace `buildPlan` to write better scenes; see `ARCHITECTURE.md`.
+- The built-in writer quotes English page copy inside Arabic lines rather than translating it; configure a language model for fully Arabic narration of English sites, and review the Arabic lines either way.
 - Authenticated areas are not supported yet.
 - Sites that block headless browsers will fail to load; the manifest records what failed.
 
@@ -113,7 +132,7 @@ Railway, step by step:
 4. **Generate a public domain** for the service. The frontend's rewrite in `vercel.json` (repo root) must point at it — it currently targets `https://rawi-production-2eb5f61a.up.railway.app`, Railway's generated domain for the `rawi` service in the `production` environment. If you rename the service or prefer a cleaner name (e.g. generate a domain named `rawi-worker`), update the `destination` in `vercel.json` to match.
 5. Vercel → the `rawi` project → **Settings → Git** → connect `abbdelhadylh30-art/rawi`. From then on every push to `main` deploys the frontend (the deployable files live at the repo root, so no Root Directory setting is needed).
 
-Env vars the worker accepts: `RAWI_DATA_DIR` (default `/data`), `RAWI_MAX_JOBS_PER_HOUR` (default 12 per IP), `PORT` (set by the platform).
+Env vars the worker accepts: `RAWI_DATA_DIR` (default `/data`), `RAWI_MAX_JOBS_PER_HOUR` (default 12 per client address and per owner), `RAWI_MAX_RUNS` (finished runs kept, default 40), `RAWI_RETENTION_HOURS` (default 72), `RAWI_JOB_TIMEOUT_MIN` (default 20), `RAWI_LLM_BASE_URL` / `RAWI_LLM_API_KEY` / `RAWI_LLM_MODEL` (optional scriptwriting model), `PORT` (set by the platform).
 
 For the worker alone, without Docker: `RAWI_DATA_DIR=./data node worker/server.ts` — same API, same UI at the worker's own origin.
 
@@ -148,4 +167,5 @@ scripts/build-demo.ts    embeds a finished run into a standalone demo page
 | `npm start` | Rawi studio on http://127.0.0.1:4173 (data in `./data`) |
 | `npm run capture -- <url> [flags]` | Capture from the command line (output in `./out`) |
 | `npm run typecheck` | Type-check with `tsc` |
+| `npm test` | Unit and API tests (URL guard, scriptwriting and grounding, ownership, rate limits, restart recovery) |
 | `npm run demo -- <run-dir> <out.html>` | Build a standalone demo page from a finished capture |
