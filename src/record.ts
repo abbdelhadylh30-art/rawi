@@ -146,6 +146,15 @@ export async function recordScenes(
   const records: SceneRecord[] = [];
   const entry = new URL(scenes[0]?.url ?? input.url);
   const recordingUrls = knownUrls ? new Set(knownUrls.map(keyOf)) : undefined;
+  // "Never leaves the site", enforced while recording and not only by label: a button may open another site
+  // through script however harmless it is named. Main-frame navigations to other origins are aborted and
+  // pop-ups are closed at once; everything else falls through to the address guard.
+  await page.route('**/*', (route) => {
+    const request = route.request();
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame() && new URL(request.url()).origin !== entry.origin) return route.abort('blockedbyclient');
+    return route.fallback();
+  });
+  recording.context.on('page', (popup) => { void popup.close().catch(() => {}); });
   let shots: { hero: string; full: string } | undefined;
 
   for (const [index, scene] of scenes.entries()) {

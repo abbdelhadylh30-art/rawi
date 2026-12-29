@@ -54,6 +54,11 @@ export function classifyPage(url: URL, raw: RawStructure): { type: PageType; con
     // A path like /services/consulting is a detail page only if the site also has a listing of such items.
     confidence = 0.75;
   }
+  // /listings/ath-003 is one item of /listings, not another listing: a listing path with an item suffix is a detail page.
+  if (type === 'listing' && numeric && path.split('/').filter(Boolean).length >= 3) {
+    type = 'detail';
+    confidence = 0.85;
+  }
   if (!type) {
     if (numeric && path.split('/').filter(Boolean).length >= 2) { type = 'detail'; confidence = 0.6; }
     else if (cards >= 4 && searches + filters > 0) { type = 'listing'; confidence = 0.7; }
@@ -349,7 +354,16 @@ export function recommendationReason(segments: WebsiteSegment[], segmentIds: str
 
 /** Puts the whole analysis together from the explorer's records. */
 export function assembleAnalysis(args: { entry: URL; pages: PageStructure[]; stats: { pagesFound: number; pagesVisited: number; durationMs: number }; limits: { maxPages: number; maxDepth: number; timeBudgetMs: number; robotsRespected: boolean }; warnings: string[] }): WebsiteAnalysis {
-  const { pages } = args;
+  const { pages: allPages } = args;
+  // A single-page app renders the same content under several paths; those are not pages of their own.
+  const seenContent = new Map<string, PageStructure>();
+  const pages = allPages.filter((pg) => {
+    if (pg.status !== 'ok') return true;
+    const first = seenContent.get(pg.contentHash);
+    if (!first) { seenContent.set(pg.contentHash, pg); return true; }
+    args.warnings.push(`${new URL(pg.finalUrl || pg.url).pathname.slice(0, 60) || '/'} shows the same content as ${new URL(first.finalUrl || first.url).pathname.slice(0, 60) || '/'} (a single-page app) and was not counted as a page.`);
+    return false;
+  });
   const entry = pages[0];
   const segments = buildSegments(pages);
   const features = detectFeatures(pages, segments);

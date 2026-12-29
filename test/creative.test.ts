@@ -96,8 +96,8 @@ test('scripts are trimmed to their target length and stay within tolerance', () 
   }
   const long = writeRulesScript(brief, plan, options('professional', 90));
   const trimmed = fitToDuration({ ...long, duration: 30 }, plan, 'en');
-  assert.ok(trimmed.scenes.length < long.scenes.length);
-  assert.match(trimmed.warnings.join(' '), /left out to respect the 30s target/);
+  assert.equal(trimmed.scenes.length, long.scenes.length, 'scenes are never dropped before narration; the timeline decides once the clips exist');
+  assert.equal(typeof trimmed.estimatedDurationSec, 'number');
   const hooked = applyHook(long, 2);
   assert.equal(hooked.selectedHook, 2);
   assert.equal(hooked.scenes[0].narration.en, long.hooks[2].narration.en);

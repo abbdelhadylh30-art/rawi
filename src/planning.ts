@@ -11,6 +11,7 @@ import { writeScript } from './creative/scriptwriter.ts';
 import { buildPlan, type Candidate } from './director.ts';
 import { canonicalUrl } from './intelligence/url.ts';
 import { annotateRulePlan, directWithAI as direct, evidenceFromAnalysis, knownUrlsOf } from './ai/director.ts';
+import { scrollEnd } from './ai/validate.ts';
 import { DEFAULT_CREATIVE, normalizeInput } from './capture.ts';
 import type { Control, Selection, WebsiteAnalysis } from './intelligence/types.ts';
 import type { CreativeOptions, NarrationLang, Plan, Review, Scene, Script } from './types.ts';
@@ -56,13 +57,13 @@ export function rulePlanFromMap(analysis: WebsiteAnalysis, selection: Selection 
     ...base.scenes.slice(0, 2),
     {
       id: 'map-browse', kind: 'listing' as const, title: `Browse ${listing.title.split(/\s+[|–—»-]\s+/)[0]?.trim().slice(0, 50) || 'the listing'}`.slice(0, 70), url: canonicalUrl(listing.finalUrl || listing.url),
-      steps: [{ action: 'wait', ms: 700 }, { action: 'scroll', to: 'bottom', ms: Math.min(6000, listing.scrollHeight / 300) }, { action: 'scroll', to: 'top', ms: 1200 }] as Scene['steps'],
+      steps: [{ action: 'wait', ms: 700 }, { action: 'scroll', to: scrollEnd(listing), ms: Math.min(6000, listing.scrollHeight / 300) }, { action: 'scroll', to: 'top', ms: 1200 }] as Scene['steps'],
       holdMs: 1500, narration: line(listing, 'تصفح القائمة على الموقع.'),
       rationale: { why: 'the listing is the product', viewerLearns: 'what is on offer and how to narrow it', visual: 'the grid scrolling', placement: 'after the opening', priority: 4 },
     },
     ...(detail ? [{
       id: 'map-detail', kind: 'detail' as const, title: `Open ${detail.title.split(/\s+[|–—»-]\s+/)[0]?.trim().slice(0, 50) || 'an item'}`.slice(0, 70), url: canonicalUrl(detail.finalUrl || detail.url),
-      steps: [{ action: 'wait', ms: 500 }, { action: 'scroll', to: 'bottom', ms: Math.min(6000, detail.scrollHeight / 300) }, { action: 'wait', ms: 1200 }] as Scene['steps'],
+      steps: [{ action: 'wait', ms: 500 }, { action: 'scroll', to: scrollEnd(detail), ms: Math.min(6000, detail.scrollHeight / 300) }, { action: 'wait', ms: 1200 }] as Scene['steps'],
       holdMs: 1500, narration: line(detail, 'افتح عنصراً واحداً لترى تفاصيله.'),
       rationale: { why: 'shows what one item looks like', viewerLearns: 'the depth of detail per item', visual: 'an item page', placement: 'closes the browse journey', priority: 3 },
     }] : []),

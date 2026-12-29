@@ -52,7 +52,7 @@ export function collectStructureInPage(): RawStructure {
   };
 
   /** Not safe to plan a click on: submits, sends, pays, deletes, logs in or leaves the site. */
-  const DANGER = /(delete|remove|submit|send|buy|purchase|pay|checkout|sign in|log ?in|register|sign up|subscribe|log ?out|publish|\bpost\b|confirm|order|donate|upload|download|transfer|withdraw|apply now|start free trial|get started|book now|schedule|call|email|whatsapp|share|follow|like|reply|comment|cart|add to)/i;
+  const DANGER = /(delete|remove|submit|send|buy|purchase|pay|checkout|sign in|log ?in|register|sign up|subscribe|log ?out|publish|\bpost\b|confirm|order|donate|upload|download|transfer|withdraw|apply now|start free trial|get started|book now|schedule|call|email|whatsapp|share|follow|like|reply|comment|cart|add to)|حذف|أرسل|ارسل|إرسال|ارسال|شراء|اشتر|دفع|ادفع|تسجيل|اشتراك|نشر|تأكيد|طلب|تبرع|تحميل|تنزيل|رفع|نقل|سحب|حجز|احجز|اتصال|اتصل|واتساب|واتس|بريد|مشاركة|شارك|تابعنا|تعليق|سلة|مشتريات|أضف|اضف/i;
   const LEAVES = /^(https?:|tel:|mailto:|\/\/|javascript:)/i;
   const SEARCH = /(search|query|بحث|ابحث|find)/i;
   const FILTER = /(filter|category|categorie|sort|type|bedrooms|bath|price|location|city|area|region|筛选|过滤|تصفية|الفئة|السعر|الموقع|المدينة|المنطقة|all|الكل|سعر|type|نوع)/i;
@@ -180,26 +180,42 @@ export function collectStructureInPage(): RawStructure {
   }
 
   // Repeated item groups (listings, products, posts): pick the selector with a plausible count.
-  const cardSelectors = ['article', 'li[class*="card"]', '[class*="card"]', '[class*="Card"]', '[class*="item"]', '[class*="Item"]', '[class*="property"]', '[class*="product"]', '[class*="Product"]', '[class*="listing"]', '[data-testid*="card"]', '[data-testid*="item"]'];
+  // Named card classes first; utility-class layouts (Tailwind and similar) name nothing, so the children of a
+  // grid container are tried last. `items-center` and friends are layout utilities, not items.
+  const cardSelectors = ['article', 'li[class*="card"]', '[class*="card"]', '[class*="Card"]', '[class*="property"]', '[class*="product"]', '[class*="Product"]', '[class*="listing"]', '[class*="post"]', '[data-testid*="card"]', '[data-testid*="item"]', ':is(li, div, a, section)[class*="item"]:not([class*="items-"])', '[class*="grid"] > *', '[role="list"] > *'];
   const cards: RawStructure['cards'] = [];
   const seenCards = new Set<number>();
   for (const selector of cardSelectors) {
     const items = Array.from(document.querySelectorAll(selector)).filter(visible);
     if (items.length < 3 || items.length > 80 || seenCards.has(items.length)) continue;
     seenCards.add(items.length);
-    const samples = items.slice(0, 4).map((it) => clean((it.querySelector('h1,h2,h3,h4,h5,[class*="title"]')?.textContent || it.querySelector('a')?.textContent || it.textContent), 60)).filter(Boolean).slice(0, 3);
+    // Samples come from the items that lead somewhere (the real cards) when there are any, so a filter bar or a
+    // header that shares the grid never stands in for the listing's content.
+    const linked = items.filter((it) => it.querySelector('a[href]'));
+    const samples = (linked.length >= 3 ? linked : items).slice(0, 4).map((it) => clean((it.querySelector('h1,h2,h3,h4,h5,[class*="title"]')?.textContent || it.querySelector('a')?.textContent || it.textContent), 60)).filter(Boolean).slice(0, 3);
     // Items that link to their own page (a product, a property, a post) are recorded with their link, so a plan
     // can open one by clicking it; only same-origin links count.
     const cardItems = items.slice(0, 8).map((it) => {
-      const a = it.querySelector('a[href]');
+      // The card's own link is the deepest same-origin link inside it, never the header link a wrapper carries.
+      const links = Array.from(it.querySelectorAll('a[href]'));
+      const a = (it.closest('a[href]') as HTMLAnchorElement | null) ?? links.sort((x, y) => (y.getAttribute('href') ?? '').length - (x.getAttribute('href') ?? '').length)[0];
       if (!a) return null;
       const href = abs(a.getAttribute('href'));
       if (!href || !href.startsWith(origin) || /\/(cart|checkout|login|signin|sign-in|register|account|admin)(\/|$|\?)/i.test(new URL(href).pathname)) return null;
       return { text: clean((it.querySelector('h1,h2,h3,h4,h5,[class*="title"]')?.textContent || a.textContent || it.textContent), 60), href };
     }).filter((x): x is { text: string; href: string } => Boolean(x && x.text));
     cards.push({ selector, count: items.length, samples, links: items.some((it) => it.querySelector('a[href]')), ...(cardItems.length ? { items: cardItems } : {}) });
-    if (cards.length >= 3) break;
+    if (cards.length >= 4) break;
   }
+  // Generic containers can match a card selector and wrap the whole page; the group whose items link to the
+  // most distinct pages deeper than this one is the real listing (products, properties, posts). It goes first.
+  const here = location.pathname.replace(/\/$/, '').length;
+  const quality = (group: RawStructure['cards'][number]) => {
+    const hrefs = new Set((group.items ?? []).map((it) => it.href.split('#')[0]).filter((h) => { try { return new URL(h).pathname.replace(/\/$/, '').length > here + 2; } catch { return false; } }));
+    return hrefs.size * 100 + (group.count >= 3 && group.count <= 60 ? 10 : 0) + (group.items?.length ?? 0);
+  };
+  cards.sort((a, b) => quality(b) - quality(a));
+  if (cards[0] && !(cards[0].items ?? []).length) delete cards[0].items;
 
   const links: RawStructure['links'] = [];
   const seenLinks = new Set<string>();

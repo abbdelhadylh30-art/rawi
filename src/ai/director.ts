@@ -31,10 +31,12 @@ HARD RULES
 - A "target" is an object whose "text" is copied verbatim from a control label, a nav link text or an itemLinks text (add its "href" for links). The step "label" describes the intent for humans; it never identifies the element.
 - To open an item from a listing, click its link: {"action":"click","target":{"text":"<itemLinks text>","href":"<itemLinks href>"},"label":"Open the item"}. Later steps of that scene act on the new page.
 - A scene made only of holds films a still frame: every scene should scroll or interact, and show the result long enough to be read.
+- A plan of scrolling alone is not a direction. When the record lists safe controls or item links, use them: at least half of the scenes should click, hover or search something real (open an item, narrow a list, switch a view).
 - Typing is allowed ONLY as a "search" action into a listed search control. Never type into any other field, never submit a form, never log in, never pay, never click anything that leaves the site.
 - Never plan a control the record marks as not used.
 - Narration placeholders: plain description of what the viewer sees; no numbers, prices, claims or superlatives that are not literally in the page text.
 - Scene ids: short slugs (lowercase, hyphens). Steps: at most 6 per scene. Each step must be one of the allowed actions.
+- "priority" is 5 for a scene the demo cannot do without and 1 for the first to drop when time is short: give the opening scene 5.
 
 STEP KINDS
 {"action":"wait","ms":number} · {"action":"scroll","to":"top"|"bottom"|number,"ms"?:number} · {"action":"click","target":{"text":string,"ariaLabel"?:string,"href"?:string,"selector"?:string},"label":string} · {"action":"hover","target":{...},"label":string} · {"action":"navigate","url":string,"ms"?:number} · {"action":"search","target":{...},"text":string,"label":string}
@@ -142,8 +144,20 @@ export async function directWithAI(analysis: WebsiteAnalysis, selection: Selecti
       : chatJson<unknown>(llm as LlmConfig, { system: DIRECTOR_SYSTEM, user, temperature: 0.6, retries: 1, timeoutSec: 90 }));
     const raw = (called.data && typeof called.data === 'object' ? called.data : {}) as Record<string, unknown>;
     const scenes = Array.isArray(raw.scenes) ? raw.scenes : [];
-    const plan = validatePlan({ version: 1, scenes: scenes as Scene[], notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [], skipped: Array.isArray(raw.skipped) ? raw.skipped as Plan['skipped'] : [], sources: { segmentIds: selection.segmentIds, featureIds: selection.featureIds, workflowIds: selection.workflowIds } }, ctx, options.budgetSec);
+    let plan = validatePlan({ version: 1, scenes: scenes as Scene[], notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [], skipped: Array.isArray(raw.skipped) ? raw.skipped as Plan['skipped'] : [], sources: { segmentIds: selection.segmentIds, featureIds: selection.featureIds, workflowIds: selection.workflowIds } }, ctx, options.budgetSec);
     const usage: DirectResult['usage'] = { model: called.model, promptTokens: called.usage?.promptTokens, completionTokens: called.usage?.completionTokens };
+    // One bounded re-ask when the map offers things to operate and the plan only scrolls: a tour of scrolling is
+    // what the rule-based director does; the model was asked for a journey.
+    const interactive = (p: Plan | null) => p?.scenes.some((sc) => sc.steps.some((st) => st.action === 'click' || st.action === 'hover' || st.action === 'search')) ?? false;
+    if (plan.plan && !interactive(plan.plan) && analysis.features.some((f) => f.demonstrable && selection.featureIds.includes(f.id))) {
+      const again = await (options.complete
+        ? Promise.resolve({ data: await options.complete({ system: DIRECTOR_SYSTEM, user: `${user}\n\nYour previous plan only scrolled. This site has controls to operate; plan a journey that clicks, hovers or searches real ones in at least half of the scenes.` }) })
+        : chatJson<unknown>(llm as LlmConfig, { system: DIRECTOR_SYSTEM, user: `${user}\n\nYour previous plan only scrolled. This site has controls to operate; plan a journey that clicks, hovers or searches real ones in at least half of the scenes.`, temperature: 0.7, retries: 1, timeoutSec: 90 }));
+      const raw2 = (again.data && typeof again.data === 'object' ? again.data : {}) as Record<string, unknown>;
+      const second = validatePlan({ version: 1, scenes: (Array.isArray(raw2.scenes) ? raw2.scenes : []) as Scene[], notes: Array.isArray(raw2.notes) ? raw2.notes.map(String) : [], skipped: Array.isArray(raw2.skipped) ? raw2.skipped as Plan['skipped'] : [], sources: { segmentIds: selection.segmentIds, featureIds: selection.featureIds, workflowIds: selection.workflowIds } }, ctx, options.budgetSec);
+      if (second.plan && interactive(second.plan)) plan = { ...second, removed: [...plan.removed, ...second.removed] };
+      else plan = { ...plan, plan: plan.plan ? { ...plan.plan, notes: [...plan.plan.notes, 'The model was asked once more to use the site\u2019s controls; its second plan did not validate better, so this scroll-through is what could be shown safely.'] } : plan.plan };
+    }
     if (!plan.plan) return { ...base, removed: plan.removed, usage, error: `The model's plan did not pass validation (${plan.removed.slice(0, 3).map((r) => r.reason).join('; ')}).` };
     return { ...base, plan: plan.plan, removed: plan.removed, fromModel: true, usage };
   } catch (err) {

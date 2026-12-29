@@ -13,7 +13,7 @@ import { narrate, PERFORMANCE_BY_MODE, type Voice, resolveVoice } from './narrat
 import { writeScript, type PageEvidence } from './creative/index.ts';
 import { evaluateTechnical, releaseBlockersOf } from './creative/evaluate.ts';
 import { openingLine } from './creative/rules.ts';
-import { actionSeconds, fitTimeline, stretchScene, tightenScene, type Timeline } from './timeline.ts';
+import { actionSeconds, fitLines, fitTimeline, stretchScene, tightenScene, type Timeline } from './timeline.ts';
 import { AnalysisStore, copyShotsInto } from './intelligence/index.ts';
 import { scriptBlockers } from './creative/ground.ts';
 import { knownUrlsOf } from './ai/director.ts';
@@ -294,7 +294,13 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
     const directed = input.mode === 'directed';
     const plan = directed ? (options.plan ?? site.plan) : undefined;
     let script = options.script ?? (plan ? await writeScriptFor(site, input, entry.href) : undefined);
-    const scenes = plan ? scenesWithScript(plan, input, script, input.sceneIds) : [];
+    let scenes = plan ? scenesWithScript(plan, input, script, input.sceneIds) : [];
+    // Lines are fitted to their fair share of the target before anything is spoken, so the storyboard keeps its
+    // scenes; the script's notes say which lines were shortened.
+    if (script && plan && scenes.length > 1 && input.narration !== 'none' && input.creative) {
+      script = fitLines(script, scenes.map((s) => s.id), input.creative, input.narration).script;
+      scenes = scenesWithScript(plan, input, script, input.sceneIds);
+    }
     const captureStarted = Date.now();
     const knownUrls = options.analysis ? knownUrlsOf(options.analysis) : [];
     const narratedAll = directed ? await synthesizeScenes(scenes, input, join(outDir, 'narration'), onProgress) : [];
@@ -459,7 +465,11 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
   let browser: Browser | null = await chromium.launch();
   try {
     const approved = new Set((Object.values(previous.devices)[0]?.scenes ?? []).map((s) => s.id));
-    const scenes = scenesWithScript({ version: 1, scenes: previous.plan?.scenes ?? [], notes: [], skipped: [] }, merged, script, Array.from(approved));
+    let scenes = scenesWithScript({ version: 1, scenes: previous.plan?.scenes ?? [], notes: [], skipped: [] }, merged, script, Array.from(approved));
+    if (script && scenes.length > 1 && merged.narration !== 'none' && merged.creative) {
+      script = fitLines(script, scenes.map((s) => s.id), merged.creative, merged.narration).script;
+      scenes = scenesWithScript({ version: 1, scenes: previous.plan?.scenes ?? [], notes: [], skipped: [] }, merged, script, Array.from(approved));
+    }
     const narratedAll = await synthesizeScenes(scenes, merged, join(runDir, 'narration'), (e) => onProgress({ ...e, progress: 0.05 + e.progress * 0.5 }));
     const sized = applyTimeline(narratedAll, script ?? undefined, merged);
     const narrated = sized.scenes;

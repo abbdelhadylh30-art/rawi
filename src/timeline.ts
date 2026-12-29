@@ -6,12 +6,13 @@
  * faster than it was recorded.
  */
 import type { CreativeMode, NarrationLang, Scene, Script } from './types.ts';
-import { CARD_SECONDS } from './creative/rules.ts';
+import { CARD_SECONDS, SCENE_GAP_SECONDS, WORDS_PER_SECOND } from './creative/rules.ts';
 
 /** Silence before and after each spoken line inside a scene (must match the editor's AUDIO_LEAD / AUDIO_TAIL). */
 export const SCENE_PADDING_SEC = 0.7;
-/** Longest a scene may be stretched past its line to fill a target (as slower movement and a longer hold, see `stretchScene`). */
-export const MAX_FILL_PER_SCENE_SEC = 4.5;
+/** Longest a scene may be stretched past its line to fill a target (as slower movement and a longer hold, see
+ *  `stretchScene`). A storyboard of only two scenes needs this much room to reach a 45-second target. */
+export const MAX_FILL_PER_SCENE_SEC = 5.5;
 /** Target is met when the export is within max(1.5 s, 5 %) of it. */
 export const durationTolerance = (targetSec: number) => Math.max(1.5, targetSec * 0.05);
 export const withinTolerance = (actualSec: number, targetSec: number) => Math.abs(actualSec - targetSec) <= durationTolerance(targetSec);
@@ -56,7 +57,8 @@ export function fitTimeline(scenes: TimedScene[], options: { mode: CreativeMode;
   // Scenes without a spoken line contribute nothing to narration length; keep them only if there is room.
   while (kept.length > 2 && total(kept) > target + durationTolerance(target)) {
     let drop = 1;
-    for (let i = 2; i < kept.length; i++) if (kept[i].priority < kept[drop].priority) drop = i;
+    // Among equally expendable scenes the last one goes first, so the front of the journey stays intact.
+    for (let i = 2; i < kept.length; i++) if (kept[i].priority <= kept[drop].priority) drop = i;
     dropped.push(kept[drop].id);
     kept = kept.filter((_, i) => i !== drop);
   }
@@ -72,7 +74,7 @@ export function fitTimeline(scenes: TimedScene[], options: { mode: CreativeMode;
 }
 
 /** Words a line may keep so that its spoken length is about `sec` seconds. */
-export const wordsFor = (sec: number, lang: Exclude<NarrationLang, 'none'>) => Math.max(4, Math.floor(sec * (lang === 'ar' ? 1.9 : 2.5)));
+export const wordsFor = (sec: number, lang: Exclude<NarrationLang, 'none'>) => Math.max(4, Math.floor(sec * WORDS_PER_SECOND[lang]));
 
 /** Shortens a spoken line to about `sec` seconds at a sentence or clause boundary, keeping its meaning intact as far as possible. */
 export function shortenLine(text: string, sec: number, lang: Exclude<NarrationLang, 'none'>): string {
@@ -113,6 +115,26 @@ export function tightenScene(scene: Scene, narrationSec: number): Scene {
   };
 }
 
+/** No spoken line may take much more than its fair share of the target: a line that would crowd scenes out of the
+ *  storyboard is shortened at a sentence or clause boundary — before anything is spoken — so the journey keeps its scenes. */
+export function fitLines<T extends Script>(script: T, sceneIds: string[], options: { mode: CreativeMode; duration: number }, lang: Exclude<NarrationLang, 'none'>): { script: T; shortened: string[] } {
+  const ids = sceneIds.filter((id) => script.scenes.some((s) => s.id === id));
+  if (ids.length < 2) return { script, shortened: [] };
+  const share = Math.max(3, (options.duration - CARD_SECONDS[options.mode] - SCENE_GAP_SECONDS * ids.length) / ids.length);
+  const budget = { en: wordsFor(share, 'en'), ar: wordsFor(share, 'ar') };
+  const count = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+  const shortened: string[] = [];
+  const scenes = script.scenes.map((s) => {
+    if (!ids.includes(s.id)) return s;
+    const en = count(s.narration.en) > Math.round(budget.en * 1.3) ? shortenLine(s.narration.en, share, 'en') : s.narration.en;
+    const ar = count(s.narration.ar) > Math.round(budget.ar * 1.3) ? shortenLine(s.narration.ar, share, 'ar') : s.narration.ar;
+    if (en === s.narration.en && ar === s.narration.ar) return s;
+    shortened.push(`Scene “${s.onScreenText || s.id}”: its line was shortened to about ${Math.round(share)} seconds so every scene fits the ${options.duration}s target.`);
+    return { ...s, narration: { en, ar } };
+  });
+  return shortened.length ? { script: { ...script, scenes, warnings: [...script.warnings, ...shortened] }, shortened } : { script, shortened: [] };
+}
+
 /** Gives a scene that must fill time real movement instead of a frozen frame: scrolls slow down (at most doubled,
  *  never past 8 s) and the rest becomes a longer live hold, so the footage itself lasts `targetSec`. Clicks are never slowed. */
 export function stretchScene<T extends Scene>(scene: T, targetSec: number): T {
@@ -135,5 +157,5 @@ export function stretchScene<T extends Scene>(scene: T, targetSec: number): T {
 /** Expected export length for a script whose scenes are not yet spoken, using the editor's arithmetic. */
 export function projectFromScript(script: Script, lang: Exclude<NarrationLang, 'none'>): number {
   const round1 = (n: number) => Math.round(n * 10) / 10;
-  return round1(CARD_SECONDS[script.mode] + script.scenes.reduce((a, s) => a + (s.narration[lang].trim().split(/\s+/).length / (lang === 'ar' ? 1.9 : 2.5) + 0.4 + SCENE_PADDING_SEC), 0));
+  return round1(CARD_SECONDS[script.mode] + script.scenes.reduce((a, s) => a + (s.narration[lang].trim().split(/\s+/).length / WORDS_PER_SECOND[lang] + 0.4 + SCENE_PADDING_SEC), 0));
 }

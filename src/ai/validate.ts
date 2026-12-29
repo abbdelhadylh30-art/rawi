@@ -51,7 +51,8 @@ export function resolveControl(page: PageStructure, target: Target, pages?: Map<
     const want = norm(target.text || target.ariaLabel);
     if (!want) return false;
     if (target.ariaLabel && norm(c.ariaLabel) !== norm(target.ariaLabel) && !norm(c.ariaLabel).includes(norm(target.ariaLabel))) return false;
-    const byLabel = label === want || (want.length >= 3 && label.includes(want));
+    // Labels are compared loosely as a fallback: a placeholder's ellipsis may come back as three dots.
+    const byLabel = label === want || (want.length >= 3 && label.includes(want)) || (want.replace(/[^\p{L}\p{N}]/gu, '').length >= 6 && label.replace(/[^\p{L}\p{N}]/gu, '').includes(want.replace(/[^\p{L}\p{N}]/gu, '')));
     if (!byLabel) return false;
     return !target.href || samePage(c.href ?? '', target.href);
   };
@@ -62,8 +63,11 @@ export function resolveControl(page: PageStructure, target: Target, pages?: Map<
   // An item of a listing (a product, a property) resolves by its recorded text: a card sample quoted by the
   // model names a real item whose link the explorer saw.
   const cardItems = page.cards.flatMap((c) => c.items ?? []);
+  // Card text is concatenated text nodes ("التحية" + "حي" → "التحيةحي"), so names are compared by their letters and
+  // digits only, in either direction.
+  const letters = (t: string) => norm(t).replace(/[^\p{L}\p{N}]/gu, '');
   const cardItem = wantText
-    ? cardItems.find((l) => norm(l.text) === norm(wantText)) ?? cardItems.find((l) => norm(l.text).includes(norm(wantText)) || (norm(wantText).includes(norm(l.text)) && norm(l.text).length >= 12))
+    ? cardItems.find((l) => letters(l.text) === letters(wantText)) ?? cardItems.find((l) => { const a = letters(l.text); const b = letters(wantText); return (b.length >= 8 && a.includes(b)) || (a.length >= 12 && b.includes(a)); })
     : undefined;
   const link = wantHref
     ? page.links.find((l) => samePage(l.href, wantHref)) ?? cardItems.find((l) => samePage(l.href, wantHref))
@@ -84,6 +88,10 @@ function targetOf(step: Record<string, unknown>): Target {
   const selector = clean(t.selector, 200);
   return { ...(ariaLabel ? { ariaLabel } : {}), ...(text ? { text } : {}), ...(selector ? { selector } : {}), ...(href ? { href } : {}) };
 }
+
+/** Where "scroll to the end" stops: a long page scrolled all the way lands on its footer or a sign-up form,
+ *  so on long pages the footage stops in the content instead (about 55 % down). */
+export const scrollEnd = (page: Pick<PageStructure, 'scrollHeight'>): number | 'bottom' => (page.scrollHeight >= 2400 ? Math.round(page.scrollHeight * 0.55) : 'bottom');
 
 const sameOrigin = (url: string, origin: string) => {
   try { return new URL(url).origin === origin; } catch { return false; }
@@ -110,7 +118,7 @@ export function validateScene(scene: Scene, ctx: ValidationContext, pages: Map<s
       const ms = Math.max(200, Math.min(5_000, Number(step.ms) || 800));
       steps.push({ action: 'wait', ms });
     } else if (action === 'scroll') {
-      const to = step.to === 'top' || step.to === 'bottom' ? step.to : Math.max(0, Math.min(20_000, Number(step.to) || 0));
+      const to = step.to === 'top' ? 'top' : step.to === 'bottom' ? scrollEnd(page) : Math.max(0, Math.min(20_000, Number(step.to) || 0));
       steps.push({ action: 'scroll', to, ...(Number(step.ms) ? { ms: Math.max(500, Math.min(8_000, Number(step.ms))) } : {}) });
     } else if (action === 'press') {
       if (PRESS_KEYS.has(String(step.key))) steps.push({ action: 'press', key: String(step.key), label: clean(step.label, 40) || String(step.key) });
@@ -156,7 +164,7 @@ export function validateScene(scene: Scene, ctx: ValidationContext, pages: Map<s
   let finalSteps = steps;
   let note: string | undefined;
   if (steps.every((s) => s.action === 'wait') && page.scrollHeight >= 1100 && steps.reduce((a, s) => a + (s.action === 'wait' ? s.ms : 0), 0) >= 1500) {
-    finalSteps = [{ action: 'wait', ms: 600 }, { action: 'scroll', to: 'bottom', ms: Math.round(Math.min(5_000, Math.max(2_000, (page.scrollHeight - 900) / 300))) }, { action: 'wait', ms: 600 }];
+    finalSteps = [{ action: 'wait', ms: 600 }, { action: 'scroll', to: scrollEnd(page), ms: Math.round(Math.min(5_000, Math.max(2_000, (page.scrollHeight - 900) / 300))) }, { action: 'wait', ms: 600 }];
     note = `“${title}” was left with only holds after validation; a scroll through the page was added so it shows its content.`;
   }
   return {
@@ -168,6 +176,13 @@ export function validateScene(scene: Scene, ctx: ValidationContext, pages: Map<s
     removed,
     ...(note ? { note } : {}),
   };
+}
+
+/** The opening scene is never the first to go when time is short, whatever number the model gave it. */
+export function protectOpening(scene: Scene, index: number): Scene {
+  if (index !== 0) return scene;
+  const priority = Math.max(4, scene.rationale?.priority ?? 4);
+  return { ...scene, rationale: { why: '', viewerLearns: '', visual: '', placement: '', ...(scene.rationale ?? {}), priority } };
 }
 
 /** Seconds a scene occupies before narration: its steps and its hold. */
@@ -183,7 +198,7 @@ export function validatePlan(plan: Plan, ctx: ValidationContext, budgetSec: numb
   for (const scene of Array.isArray(plan.scenes) ? plan.scenes.slice(0, 10) : []) {
     const result = validateScene(scene, ctx, pages);
     removed.push(...result.removed);
-    if (result.scene) scenes.push(result.scene);
+    if (result.scene) scenes.push(protectOpening(result.scene, scenes.length));
   }
   if (scenes.length < 2) return { plan: null, removed };
   const validatorNotes: string[] = [];
@@ -193,7 +208,8 @@ export function validatePlan(plan: Plan, ctx: ValidationContext, budgetSec: numb
   const seconds = () => kept.reduce((a, s) => a + sceneActionSeconds(s), 0);
   while (kept.length > 2 && seconds() > budgetSec) {
     let drop = 1;
-    for (let i = 2; i < kept.length; i++) if ((kept[i].rationale?.priority ?? 3) < (kept[drop].rationale?.priority ?? 3)) drop = i;
+    // Among equally expendable scenes the last one goes first, so the front of the journey stays intact.
+    for (let i = 2; i < kept.length; i++) if ((kept[i].rationale?.priority ?? 3) <= (kept[drop].rationale?.priority ?? 3)) drop = i;
     removed.push({ sceneId: kept[drop].id, reason: `dropped to respect the time budget (lowest director priority)` });
     kept = kept.filter((_, i) => i !== drop);
   }

@@ -63,10 +63,10 @@ export function collectCandidatesInPage(): Candidate[] {
   return out;
 }
 
-const DANGER = /(delete|remove|submit|send|buy|purchase|pay|checkout|sign in|log ?in|register|sign up|subscribe|log ?out|publish|\bpost\b|confirm|order|donate|upload|download|transfer|withdraw|apply now|start free trial|get started|book now|schedule|call|email|whatsapp|share|follow|like|reply|comment)/i;
+const DANGER = /(delete|remove|submit|send|buy|purchase|pay|checkout|sign in|log ?in|register|sign up|subscribe|log ?out|publish|\bpost\b|confirm|order|donate|upload|download|transfer|withdraw|apply now|start free trial|get started|book now|schedule|call|email|whatsapp|share|follow|like|reply|comment)|حذف|أرسل|ارسل|إرسال|ارسال|شراء|اشتر|دفع|ادفع|تسجيل|اشتراك|نشر|تأكيد|طلب|تبرع|تحميل|تنزيل|رفع|نقل|سحب|حجز|احجز|اتصال|اتصل|واتساب|واتس|بريد|مشاركة|شارك|تابعنا|تعليق|سلة|مشتريات|أضف|اضف/i;
 /** Re-checked right before every click, in case the page changed since planning. */
 export function unsafeReason(label: string, href: string, origin: string): string | null {
-  if (DANGER.test(label)) return 'could submit, send, pay or change data';
+  if (DANGER.test(label.replace(/[\u064B-\u0652\u0670]/g, ''))) return 'could submit, send, pay or change data';
   if (href && LEAVES.test(href)) {
     if (/^https?:/i.test(href)) {
       try {

@@ -13,7 +13,7 @@ import { buildBrief, type PageEvidence } from './brief.ts';
 import { failingLines } from './ground.ts';
 import { chatJson, llmConfig, type LlmConfig } from './llm.ts';
 import { applyHook, CARD_SECONDS, countWords, estimateDuration, fitToDuration, SCENE_GAP_SECONDS, selectScenes, WORDS_PER_SECOND, writeRulesScript } from './rules.ts';
-import { durationTolerance, wordsFor } from '../timeline.ts';
+import { durationTolerance, fitLines, wordsFor } from '../timeline.ts';
 
 export interface ScriptInput {
   evidence: PageEvidence;
@@ -125,7 +125,8 @@ export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: 
   const scenes = selectScenes(plan, options, language);
   const rules = writeRulesScript(brief, plan, options, scenes);
   const llm = deps.llm === undefined ? llmConfig() : deps.llm;
-  if (!llm && !deps.complete) return rules;
+  // Lines are brought to their fair share of the target first, so scenes are never dropped for one long line.
+  if (!llm && !deps.complete) return withFittedLines(rules, plan, options, language);
 
   const planScenes = scenes.map((s) => ({ id: s.id, kind: s.kind, title: s.title, steps: s.steps.map((st) => (st.action === 'click' ? `Click "${st.label}"` : st.action === 'scroll' ? 'Scroll' : st.action === 'wait' ? 'Hold' : st.action)) }));
   const guidance = spokenLengthGuidance(options, scenes.length, language);
@@ -196,7 +197,7 @@ export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: 
   };
   const usedModelLines = mergedScenes.filter((s, i) => byId.has(s.id) && s.narration !== rules.scenes[i]?.narration).length;
   if (!usedModelLines && !firstHookReplaced) merged.generator = 'rules';
-  const fitted = fitToDuration({ ...merged, estimatedDurationSec: estimateDuration(merged.scenes, plan, options.mode, language) }, plan, language);
+  const fitted = fitToDuration(withFittedLines(merged, plan, options, language), plan, language);
   // A script that would leave the video short of its target gets one measured rewrite: the writer is told how long
   // each line actually runs and what it needs, and only longer, grounded lines are taken.
   if (fitted.estimatedDurationSec >= options.duration - durationTolerance(options.duration)) return fitted;
@@ -236,6 +237,12 @@ async function lengthenScenes(script: Script, plan: Plan, planScenes: Array<{ id
   if (notes.length) Object.assign(script, { warnings: [...script.warnings, ...notes] });
   if (!changed) return { ...script, warnings: [...script.warnings, `The script runs about ${script.estimatedDurationSec}s for a ${options.duration}s target; the writer could not make it longer from what the page says. Holds are lengthened instead.`] };
   return fitToDuration({ ...script, scenes, estimatedDurationSec: estimateDuration(scenes, plan, options.mode, language) }, plan, language);
+}
+
+/** The script with every spoken line brought to its fair share of the target, and its length re-estimated. */
+function withFittedLines<T extends Script>(script: T, plan: Plan, options: CreativeOptions, language: Exclude<NarrationLang, 'none'>): T {
+  const fitted = fitLines(script, script.scenes.map((s) => s.id), options, language).script;
+  return { ...fitted, estimatedDurationSec: estimateDuration(fitted.scenes, plan, options.mode, language) };
 }
 
 /** Produces a fresh set of three hooks for an existing script, grounded the same way. */

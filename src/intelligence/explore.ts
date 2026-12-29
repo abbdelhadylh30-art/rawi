@@ -94,6 +94,13 @@ async function settleFast(page: Page): Promise<void> {
   await Promise.race([page.waitForLoadState('load'), sleep(8_000)]);
   await Promise.race([page.evaluate(() => document.fonts.ready.then(() => undefined)), sleep(1_500)]);
   await Promise.race([page.waitForLoadState('networkidle'), sleep(2_500)]);
+  // Client-rendered pages (React and Next.js front ends) can still be an empty shell after `load` while they
+  // fetch their data: give them a moment to put words on the page before anything is read.
+  // Only a shell waits: no words and almost nothing clickable yet. A small page that is complete does not.
+  await Promise.race([
+    page.waitForFunction(() => !(document.documentElement.scrollHeight < 300 && document.body.innerText.trim().length < 20 && document.querySelectorAll('a[href], button, input').length < 3), undefined, { polling: 250, timeout: 8_000 }).catch(() => {}),
+    sleep(8_500),
+  ]);
 }
 
 /** Quick top-to-bottom sweep so lazy content is in the DOM before it is read. */
@@ -245,7 +252,16 @@ export async function exploreWebsite(browser: Browser, entry: URL, options: Expl
     const loadStarted = Date.now();
     let record: PageStructure;
     try {
-      const response = await page.goto(next.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      // Serverless and cold-started sites can take longer than half a minute to deliver their document; a
+      // second attempt waits for the response headers only and lets `settleFast` wait for the content.
+      let response: Awaited<ReturnType<Page['goto']>> | null = null;
+      try {
+        response = await page.goto(next.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      } catch (err) {
+        if (options.signal?.aborted) throw err;
+        await sleep(2_000);
+        response = await page.goto(next.url, { waitUntil: 'commit', timeout: 45_000 });
+      }
       const httpStatus = response?.status();
       await settleFast(page);
       await dismissOverlays(page);
@@ -277,7 +293,8 @@ export async function exploreWebsite(browser: Browser, entry: URL, options: Expl
       if (status !== 'ok') warnings.push(`${new URL(next.url).pathname.slice(0, 80)} answered ${httpStatus ?? 'an error page'} and was left out of the map.`);
     } catch (err) {
       options.signal?.throwIfAborted();
-      const message = err instanceof Error ? err.message.split('\n')[0].slice(0, 160) : String(err);
+      const raw = err instanceof Error ? err.message.split('\n')[0].slice(0, 160) : String(err);
+      const message = /timeout|timed out/i.test(raw) ? 'the site took too long to answer' : /net::ERR_(NAME_NOT_RESOLVED|CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED)/.test(raw) ? 'the site could not be reached' : raw;
       record = toPageStructure(emptyStructure(), { id: pageId, url: next.url, finalUrl: next.url, depth: next.depth, status: 'error', error: message, loadMs: Date.now() - loadStarted });
       warnings.push(`${new URL(next.url).pathname.slice(0, 80)} could not be read (${message}).`);
     } finally { await page.close().catch(() => {}); }

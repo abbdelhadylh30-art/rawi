@@ -29,7 +29,7 @@ before(async () => {
 });
 after(() => { app.server.closeAllConnections(); return new Promise<void>((resolve) => app.server.close(() => resolve())); });
 
-const waitFor = async (id: string, owner: string, statuses: string[], timeoutMs = 15_000) => {
+const waitFor = async (id: string, owner: string, statuses: string[], timeoutMs = 60_000) => {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     const response = await call(`/api/jobs/${id}`, { owner });

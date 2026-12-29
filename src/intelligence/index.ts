@@ -176,7 +176,9 @@ export async function reuseStored(browser: Browser, entry: URL, store: AnalysisS
   if (!stored) return undefined;
   if (Date.now() > new Date(stored.expiresAt).getTime()) return undefined;
   options.signal?.throwIfAborted();
-  if (!(await entryStillMatches(browser, stored, options.allowPrivate))) return undefined;
+  // A freshness check that cannot reach the site proves nothing: fall through to a fresh exploration,
+  // which reports the site's state clearly instead of failing on an inner timeout.
+  if (!(await entryStillMatches(browser, stored, options.allowPrivate).catch(() => false))) return undefined;
   return { analysis: stored, reused: true };
 }
 

@@ -7,8 +7,11 @@
 import type { CreativeBrief, CreativeMode, CreativeOptions, Hook, NarrationLang, Plan, Scene, Script, ScriptScene } from '../types.ts';
 import { failingLines } from './ground.ts';
 
-/** Spoken words per second for neural voices at their default rate. */
-export const WORDS_PER_SECOND: Record<Exclude<NarrationLang, 'none'>, number> = { en: 2.5, ar: 1.9 };
+/** Spoken words per second for the neural voices at their default rate. Measured over 45 English and 21 Arabic
+ *  clips synthesized by edge-tts during real recordings (pooled): 2.27 and 1.41. Every pre-synthesis projection —
+ *  how many words a scene gets, how many scenes fit, how long a line is cut to — rests on these numbers, so they
+ *  are measured rather than guessed; after synthesis the real clip lengths take over. */
+export const WORDS_PER_SECOND: Record<Exclude<NarrationLang, 'none'>, number> = { en: 2.3, ar: 1.4 };
 /** Title and outro cards, in seconds, by mode. */
 export const CARD_SECONDS: Record<CreativeMode, number> = { professional: 5.2, story: 4.6, viral: 1.4 };
 /** Lead-in and tail kept around every scene so cuts can breathe. */
@@ -237,17 +240,12 @@ export function writeRulesScript(brief: CreativeBrief, plan: Plan, options: Crea
   return fitToDuration(script, plan, lang);
 }
 
-/** Drops scenes from the end until the script fits its target length (the opening and one more scene always stay). */
-export function fitToDuration<T extends { scenes: ScriptScene[]; estimatedDurationSec: number; warnings: string[] }>(script: T, plan: Plan, lang: Exclude<NarrationLang, 'none'>, toleranceSec = 4): T {
-  const target = (script as { duration?: number }).duration ?? 45;
-  let scenes = script.scenes;
-  let estimate = estimateDuration(scenes, plan, (script as { mode?: CreativeMode }).mode ?? 'professional', lang);
-  while (scenes.length > 2 && estimate > target + toleranceSec) {
-    scenes = scenes.slice(0, -1);
-    estimate = estimateDuration(scenes, plan, (script as { mode?: CreativeMode }).mode ?? 'professional', lang);
-  }
-  const dropped = script.scenes.length - scenes.length;
-  return { ...script, scenes, estimatedDurationSec: Math.round(estimate * 10) / 10, warnings: dropped ? [...script.warnings.filter((w) => !w.includes('left out to respect')), `${dropped} scene(s) were left out to respect the ${target}s target.`] : script.warnings };
+/** Re-estimates a script's length. Scenes are no longer dropped before anything is spoken: every line is brought to
+ *  its fair share of the target when the script is written (`fitLines`), and once the narration exists the timeline
+ *  alone decides which scenes the target keeps, by measured clip length and director priority. */
+export function fitToDuration<T extends { scenes: ScriptScene[]; estimatedDurationSec: number; warnings: string[] }>(script: T, plan: Plan, lang: Exclude<NarrationLang, 'none'>): T {
+  const estimate = estimateDuration(script.scenes, plan, (script as { mode?: CreativeMode }).mode ?? 'professional', lang);
+  return { ...script, estimatedDurationSec: Math.round(estimate * 10) / 10 };
 }
 
 /** Replaces the opening line with the chosen hook. */

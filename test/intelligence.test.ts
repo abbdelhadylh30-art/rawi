@@ -8,10 +8,11 @@ import { exploreWebsite, assembleAnalysis, validateAnalysis, understandWebsite, 
 import { refineAnalysis, applyRefinement, compactView } from '../src/intelligence/refine.ts';
 import type { WebsiteAnalysis } from '../src/intelligence/types.ts';
 import { startSite, type FixtureSite } from './fixtures/sites.ts';
-import { validatePlan, sceneActionSeconds } from '../src/ai/validate.ts';
+import { protectOpening, scrollEnd, validatePlan, sceneActionSeconds } from '../src/ai/validate.ts';
+import { unsafeReason } from '../src/director.ts';
 import { DIRECTOR_SYSTEM, directWithAI, evidenceFromAnalysis } from '../src/ai/director.ts';
 import { defaultSelection, directFromMap, modelReviewOf, scriptBlockers, rulePlanFromMap } from '../src/planning.ts';
-import { fitTimeline, shortenLine, tightenScene, stretchScene, durationTolerance, withinTolerance, actionSeconds, MAX_FILL_PER_SCENE_SEC } from '../src/timeline.ts';
+import { fitTimeline, fitLines, shortenLine, tightenScene, stretchScene, durationTolerance, withinTolerance, actionSeconds, MAX_FILL_PER_SCENE_SEC } from '../src/timeline.ts';
 import { writeScript } from '../src/creative/scriptwriter.ts';
 import type { PageEvidence } from '../src/creative/brief.ts';
 import type { LlmConfig } from '../src/creative/llm.ts';
@@ -450,4 +451,37 @@ test('a model script that leaves the video short gets one measured rewrite; only
     assert.ok(script.warnings.some((w) => /claim/.test(w)), script.warnings.join(' | '));
     assert.equal(script.generator, 'llm');
   } finally { await model.close(); }
+});
+
+test('dangerous controls are recognised in Arabic too, and the opening scene is never dropped first', () => {
+  assert.equal(unsafeReason('إرسال عبر واتساب', '', 'https://a.example'), 'could submit, send, pay or change data', 'a WhatsApp send button');
+  assert.equal(unsafeReason('احجز موعدك الآن', '', 'https://a.example'), 'could submit, send, pay or change data', 'a booking button');
+  assert.equal(unsafeReason('تسجيل الدخول', '', 'https://a.example'), 'could submit, send, pay or change data', 'a sign-in button');
+  assert.equal(unsafeReason('تصفّح العقارات', '', 'https://a.example'), null, 'an innocent browse control stays usable');
+  assert.equal(unsafeReason('Send', '', 'https://a.example'), 'could submit, send, pay or change data');
+  assert.equal(scrollEnd({ scrollHeight: 6000 }), 3300, 'a long page is scrolled into its content, not onto its footer');
+  assert.equal(scrollEnd({ scrollHeight: 1200 }), 'bottom', 'a short page is scrolled to its end');
+  const weak: Scene = { id: 'intro', kind: 'intro', title: 'Opening', narration: { en: '', ar: '' }, steps: [], holdMs: 500, rationale: { why: 'w', viewerLearns: 'l', visual: 'v', placement: 'p', priority: 1 } };
+  assert.equal(protectOpening(weak, 0).rationale?.priority, 4, 'the opening keeps priority 4 whatever the model wrote');
+  assert.equal(protectOpening({ ...weak, id: 'later' }, 1).rationale?.priority, 1, 'other scenes keep their number');
+  const t = fitTimeline([
+    { id: 'open', priority: 5, narrationSec: 8, actionSec: 8 },
+    { id: 'browse', priority: 3, narrationSec: 8, actionSec: 8 },
+    { id: 'detail', priority: 3, narrationSec: 8, actionSec: 8 },
+    { id: 'contact', priority: 3, narrationSec: 8, actionSec: 8 },
+  ], { mode: 'professional', targetSec: 30 });
+  assert.ok(t.droppedIds.includes('contact') && !t.droppedIds.includes('browse'), JSON.stringify(t.droppedIds) + ' → the last equally ranked scene goes, the front of the journey stays');
+});
+
+test('a line that would crowd scenes out of the storyboard is shortened at a sentence boundary before it is spoken', () => {
+  const long = { en: 'Browse our featured residences across the Eastern Province. Filter by city and price to narrow the list, then open any residence for a private preview with floor plans, a gallery and a map.', ar: 'تصفح عقاراتنا المميزة في المنطقة الشرقية. صفِّ حسب المدينة والسعر لتضييق القائمة، ثم افتح أي مسكن لمعاينة خاصة مع مخططات وموقع.' };
+  const script = { version: 1, mode: 'professional', duration: 30, platform: 'web', brief: {} as never, scenes: [{ id: 'a', visual: '', onScreenText: 'A', narration: long }, { id: 'b', visual: '', onScreenText: 'B', narration: long }, { id: 'c', visual: '', onScreenText: 'C', narration: long }], warnings: [] } as unknown as Script;
+  // Three scenes for 30 s: about 7 s of speech each (17 English words), so a 34-word line is cut to its first sentence.
+  const { script: fitted, shortened } = fitLines(script, ['a', 'b', 'c'], { mode: 'professional', duration: 30 }, 'en');
+  assert.equal(shortened.length, 3);
+  const line = fitted.scenes[0].narration.en;
+  assert.ok(line.split(/\s+/).length <= 17 && /[.!?]$/.test(line) && line.length < long.en.length, line + ' → ends on a sentence within the share');
+  assert.ok(fitted.warnings.some((w) => /shortened to about 7 seconds/.test(w)), fitted.warnings.join(' | '));
+  const kept = fitLines(script, ['a', 'b', 'c'], { mode: 'professional', duration: 120 }, 'en');
+  assert.equal(kept.script.scenes[0].narration.en, long.en, 'a long target leaves the line alone');
 });
