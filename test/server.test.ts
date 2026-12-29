@@ -1,10 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/server.ts';
 import { JobStore } from '../src/store.ts';
+import { isPrivateAddress } from '../src/guard.ts';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'rawi-test-'));
 let base = '';
@@ -26,7 +27,7 @@ before(async () => {
   const address = app.server.address();
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
 });
-after(() => new Promise<void>((resolve) => app.server.close(() => resolve())));
+after(() => { app.server.closeAllConnections(); return new Promise<void>((resolve) => app.server.close(() => resolve())); });
 
 const waitFor = async (id: string, owner: string, statuses: string[], timeoutMs = 15_000) => {
   const started = Date.now();
@@ -130,4 +131,66 @@ test('old runs are pruned by count and age so storage stays bounded', () => {
   const aged = store.prune({ maxRuns: 10, maxAgeHours: 1, runDirOf, now: new Date(Date.now() + 2 * 3_600_000) });
   assert.equal(aged.length, 2);
   assert.equal(store.list().length, 0);
+});
+
+test('documentation and NAT64 ranges are treated as private', () => {
+  for (const ip of ['203.0.113.5', '198.51.100.7', '192.0.0.9', '64:ff9b::c000:201', '2001:db8::1']) assert.equal(isPrivateAddress(ip), true, ip);
+});
+
+test('legacy owner-less jobs are quarantined on boot and unreachable afterwards', async () => {
+  const store = new JobStore(mkdtempSync(join(tmpdir(), 'rawi-quarantine-')));
+  const legacy = store.create({ url: 'https://example.com' } as never);
+  const other = store.create({ url: 'https://example.com' } as never, 'hash-of-someone');
+  assert.equal(store.quarantineLegacy(), 1);
+  assert.ok(store.get(legacy.id)?.ownerHash, 'the legacy job now belongs to nobody known');
+  assert.equal((await call(`/api/jobs/${legacy.id}`, { owner: ownerA })).status, 404, 'a real owner cannot read it');
+  assert.equal((await call(`/api/jobs/${legacy.id}`)).status, 404, 'nor an anonymous caller');
+  assert.ok(store.get(other.id)?.ownerHash === 'hash-of-someone', 'owned jobs are untouched');
+});
+
+test('media downloads need a short-lived signed link; forged or expired links fail', async () => {
+  const { job } = await (await json('/api/jobs', { url: 'https://rawi-nonexistent-host.invalid/', mode: 'scroll' }, ownerA)).json();
+  const rel = 'desktop/hero.png';
+  mkdirSync(join(dataDir, 'runs', job.id, 'desktop'), { recursive: true });
+  writeFileSync(join(dataDir, 'runs', job.id, rel), 'png-bytes');
+  const signed = await json(`/api/jobs/${job.id}/download-links`, { paths: [rel], ttlSec: 600 }, ownerA);
+  assert.equal(signed.status, 200);
+  const { links } = await signed.json();
+  assert.ok(links[rel].includes('e=') && links[rel].includes('k='));
+  assert.equal((await fetch(base + links[rel])).status, 200, 'a valid link downloads');
+  const forged = links[rel].replace(/k=[0-9a-f]{4}/, 'k=0000');
+  assert.equal((await fetch(base + forged)).status, 404, 'a tampered signature is rejected');
+  assert.equal((await fetch(`${base}/api/jobs/${job.id}/media/${rel}`)).status, 404, 'no link, no download');
+  assert.equal((await call(`/api/jobs/${job.id}/media/${rel}`, { owner: ownerA })).status, 404, 'even the owner header alone no longer downloads');
+  const other = await json(`/api/jobs/${job.id}/download-links`, { paths: [rel] }, ownerB);
+  assert.equal(other.status, 404, 'links are scoped to the owner');
+});
+
+test('a forged forwarded address does not reset the rate-limit budget when the proxy is not trusted', async () => {
+  const app2 = createApp({ dataDir: mkdtempSync(join(tmpdir(), 'rawi-untrusted-')), port: 0, host: '127.0.0.1', expose: true, cors: true, maxJobsPerHour: 2, trustForwardedFor: false });
+  await new Promise<void>((resolve) => app2.server.listen(0, '127.0.0.1', () => resolve()));
+  const base2 = `http://127.0.0.1:${app2.server.address()!.port}`;
+  const post = (owner: string, ip: string) => fetch(`${base2}/api/jobs`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rawi-owner': owner, 'x-forwarded-for': ip }, body: JSON.stringify({ url: 'https://rawi-x.invalid/', mode: 'scroll' }) });
+  assert.equal((await post('u1-000000000000000000', '198.51.100.1')).status, 201);
+  assert.equal((await post('u2-000000000000000000', '198.51.100.2')).status, 201);
+  const third = await post('u3-000000000000000000', '198.51.100.3');
+  assert.equal(third.status, 429, 'the socket address is the bucket, not the forged header');
+  app2.server.closeAllConnections();
+  await new Promise<void>((resolve) => app2.server.close(() => resolve()));
+});
+
+test('security-relevant actions are audited without exposing tokens', async () => {
+  const auditFile = join(dataDir, 'audit.jsonl');
+  assert.ok(existsSync(auditFile), 'the audit log exists');
+  const lines = readFileSync(auditFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const events = lines.map((l) => l.event);
+  assert.ok(events.includes('job.created'));
+  assert.ok(events.includes('job.approved') || events.includes('rate.limited') || events.includes('access.denied'));
+  assert.ok(events.includes('media.signed'));
+  assert.ok(events.includes('access.denied'), 'denied attempts are recorded');
+  const rawTokens = [ownerA, ownerB];
+  for (const line of lines) {
+    assert.ok(line.owner === undefined || /^[0-9a-f]{8}$/.test(line.owner), 'owner fingerprints are 8 hex chars when present');
+    for (const token of rawTokens) assert.ok(!JSON.stringify(line).includes(token), 'no raw owner token in the audit log');
+  }
 });

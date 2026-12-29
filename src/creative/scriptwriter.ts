@@ -111,6 +111,7 @@ export async function writeScript(input: ScriptInput, deps: ScriptDeps = {}): Pr
 /** Writes a script from a brief that already exists, e.g. when the user changes the creative direction. */
 export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: Plan; options: CreativeOptions; language: Exclude<NarrationLang, 'none'> }, deps: ScriptDeps = {}): Promise<Script> {
   const { brief, plan, options, language } = input;
+  let usageOfModel: Script['usage'] | undefined;
   const scenes = selectScenes(plan, options, language);
   const rules = writeRulesScript(brief, plan, options, scenes);
   const llm = deps.llm === undefined ? llmConfig() : deps.llm;
@@ -122,7 +123,11 @@ export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: 
   try {
     model = deps.complete
       ? normaliseModelScript(await deps.complete({ system: systemPrompt(options, language), user: userPrompt(brief, planScenes) }))
-      : normaliseModelScript((await chatJson<unknown>(llm as LlmConfig, { system: systemPrompt(options, language), user: userPrompt(brief, planScenes), temperature: 0.75 })).data);
+      : await (async () => {
+          const result = await chatJson<unknown>(llm as LlmConfig, { system: systemPrompt(options, language), user: userPrompt(brief, planScenes), temperature: 0.75 });
+          usageOfModel = { model: result.model, promptTokens: result.usage?.promptTokens, completionTokens: result.usage?.completionTokens };
+          return normaliseModelScript(result.data);
+        })();
   } catch (err) {
     return { ...rules, warnings: [...rules.warnings, `The language model could not be reached (${err instanceof Error ? err.message : String(err)}); the built-in writer was used.`] };
   }
@@ -175,6 +180,7 @@ export async function writeScriptFromBrief(input: { brief: CreativeBrief; plan: 
     captionCopy: kept(model.captionCopy, rules.captionCopy, 'Caption copy'),
     hashtags: model.hashtags.length ? model.hashtags : rules.hashtags,
     generator: 'llm',
+    usage: usageOfModel,
     warnings,
   };
   const usedModelLines = mergedScenes.filter((s, i) => byId.has(s.id) && s.narration !== rules.scenes[i]?.narration).length;

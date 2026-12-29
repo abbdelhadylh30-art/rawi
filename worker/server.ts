@@ -50,8 +50,10 @@ const app = createApp({
 });
 
 const recovered = app.runner.recover();
-if (recovered.interrupted) console.log(`Marked ${recovered.interrupted} interrupted capture(s) as failed after restart.`);
-if (recovered.pruned.length) console.log(`Deleted ${recovered.pruned.length} old run(s) to keep storage bounded.`);
+if (recovered.interrupted) console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'jobs.recovered', count: recovered.interrupted }));
+if (recovered.pruned.length) console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'jobs.pruned', count: recovered.pruned.length }));
+const quarantined = app.store.quarantineLegacy();
+if (quarantined) console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'jobs.quarantined', count: quarantined }));
 
 const url = await app.listen();
 console.log(`Rawi worker → ${url}  (data in ${dataDir})`);

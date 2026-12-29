@@ -6,6 +6,18 @@ import { refreshDuration, writeScriptFromBrief, regenerateHooks } from './creati
 import type { JobStore } from './store.ts';
 import type { CaptureInput, CreativeOptions, Job, NarrationLang, Plan, Script } from './types.ts';
 
+const num2 = (n: number) => Math.round(n * 100) / 100;
+/** Deterministic, configured prices; unknown prices stay 0 so an estimate is never invented. */
+function estimateCostUsd(metrics: NonNullable<import('./types.ts').RunManifest['metrics']>, env: NodeJS.ProcessEnv = process.env): number {
+  let usd = 0;
+  const per1k = Number(env.RAWI_LLM_USD_PER_1K_TOKENS ?? 0);
+  usd += ((metrics.llmTokens ?? 0) / 1000) * per1k;
+  if (metrics.narrationProvider === 'azure') usd += ((metrics.narrationChars ?? 0) / 1_000_000) * 15;
+  if (metrics.narrationProvider === 'elevenlabs') usd += ((metrics.narrationChars ?? 0) / 1000) * 0.08;
+  usd += ((metrics.captureMs ?? 0) / 3_600_000) * Number(env.RAWI_COMPUTE_USD_PER_HOUR ?? 0);
+  return num2(usd);
+}
+
 type Listener = (job: Job) => void;
 
 export interface RunnerOptions {
@@ -131,6 +143,18 @@ export class JobRunner {
     return this.store.remove(id);
   }
 
+  /** Queues a failed job again, remembering the attempt count. */
+  retry(id: string): Job {
+    const job = this.store.get(id);
+    if (!job) throw new Error('Unknown capture.');
+    if (job.status !== 'failed' && job.status !== 'cancelled') throw new Error('Only failed or cancelled captures can be retried.');
+    if ((job.retries ?? 0) >= 3) throw new Error('This capture has already been retried three times. Start a new one instead.');
+    const updated = this.store.setStatus(id, 'queued', { stage: 'queued', message: 'Queued for another attempt', progress: 0, error: undefined, manifest: undefined, retries: (job.retries ?? 0) + 1, rerender: undefined });
+    this.emit(updated);
+    queueMicrotask(() => this.pump());
+    return updated;
+  }
+
   /** Records a human or model judgement of the creative quality of a finished capture. */
   judge(id: string, scores: JudgeScores, source: 'human' | 'model'): Job | undefined {
     const job = this.store.get(id);
@@ -170,8 +194,10 @@ export class JobRunner {
     };
     try {
       const rerenderOptions = job.rerender;
+      const started = Date.now();
       if (rerenderOptions) {
         const manifest = await rerender(loadManifest(this.runDir(id)), rerenderOptions, { outDir: this.runDir(id), onProgress: report, signal: controller.signal, rerender: rerenderOptions });
+        manifest.metrics = { ...manifest.metrics, estimatedCostUsd: estimateCostUsd(manifest.metrics ?? {}, process.env) };
         job = this.store.setStatus(id, 'completed', { stage: 'done', message: 'Done', progress: 1, manifest, rerender: undefined });
       } else {
         const planOnly = job.input.mode === 'directed' && !job.input.autoApprove && !job.input.sceneIds;
@@ -191,6 +217,8 @@ export class JobRunner {
           }
         } else {
           const manifest = await captureSite(job.input, { outDir: this.runDir(id), onProgress: report, plan: job.plan, script: job.script, signal: controller.signal });
+          manifest.metrics = { ...manifest.metrics, estimatedCostUsd: estimateCostUsd(manifest.metrics ?? {}, process.env) };
+          console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'job.completed', jobId: id, seconds: Math.round((Date.now() - started) / 1000), costUsd: manifest.metrics?.estimatedCostUsd, narration: manifest.metrics?.narrationProvider }));
           job = this.store.setStatus(id, 'completed', { stage: 'done', message: 'Done', progress: 1, manifest });
         }
       }

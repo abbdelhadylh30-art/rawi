@@ -268,6 +268,8 @@ export interface Script {
   estimatedDurationSec: number;
   /** `llm` when a language model wrote it, `rules` for the built-in writer. */
   generator: 'llm' | 'rules';
+  /** Model call accounting, when a language model was used. */
+  usage?: { model?: string; promptTokens?: number; completionTokens?: number };
   /** Lines the grounding check replaced, durations that could not be met, missing facts. */
   warnings: string[];
 }
@@ -299,6 +301,17 @@ export interface QualityDimension {
   /** How the score was produced: measured, modelled or pending review. */
   source: 'measured' | 'pending';
   notes: string[];
+}
+
+export interface JobMetrics {
+  captureMs?: number;
+  narrationChars?: number;
+  narrationProvider?: string;
+  narrationCostUsd?: number;
+  llmTokens?: number;
+  llmCostUsd?: number;
+  computeCostUsd?: number;
+  estimatedCostUsd?: number;
 }
 
 export interface Evaluation {
@@ -357,6 +370,8 @@ export interface RunManifest {
   /** The script the narration was written from, when one was used. */
   script?: Script;
   evaluation?: Evaluation;
+  /** Cost and duration accounting for observability. */
+  metrics?: JobMetrics;
 }
 
 export type JobStatus = 'queued' | 'running' | 'planned' | 'completed' | 'failed' | 'cancelled';
@@ -379,4 +394,6 @@ export interface Job {
   rerender?: { narration: NarrationLang; voice?: string; script?: Script };
   /** SHA-256 of the owner token. Never sent to clients. */
   ownerHash?: string;
+  /** Completed attempts after failures. */
+  retries?: number;
 }

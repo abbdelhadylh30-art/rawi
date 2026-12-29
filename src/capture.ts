@@ -13,7 +13,7 @@ import { narrate, PERFORMANCE_BY_MODE, type Voice, resolveVoice } from './narrat
 import { writeScript, type PageEvidence } from './creative/index.ts';
 import { evaluateTechnical } from './creative/evaluate.ts';
 import { openingLine } from './creative/rules.ts';
-import type { CaptionCue, CaptureInput, CreativeOptions, DeviceName, DeviceResult, Evaluation, NarrationLang, PageRecord, Plan, ProgressEvent, QualityIssue, RunManifest, Scene, SceneRecord, Script } from './types.ts';
+import type { CaptionCue, CaptureInput, CreativeOptions, DeviceName, DeviceResult, Evaluation, JobMetrics, NarrationLang, PageRecord, Plan, ProgressEvent, QualityIssue, RunManifest, Scene, SceneRecord, Script } from './types.ts';
 
 export { UrlGuardError };
 
@@ -253,9 +253,13 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
     const plan = directed ? (options.plan ?? site.plan) : undefined;
     const script = options.script ?? (plan ? await writeScriptFor(site, input, entry.href) : undefined);
     const scenes = plan ? scenesWithScript(plan, input, script, input.sceneIds) : [];
+    const captureStarted = Date.now();
     const narrated = directed ? await synthesizeScenes(scenes, input, join(outDir, 'narration'), onProgress) : [];
     const narrationErrors = narrated.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);
     if (narrationErrors.length) warnings.push(`Narration unavailable: ${narrationErrors[0]}`);
+    const spokenLang: 'en' | 'ar' = input.narration === 'ar' ? 'ar' : 'en';
+    const narrationChars = directed && input.narration !== 'none' ? narrated.reduce((a, s) => a + s.narration[spokenLang].length, 0) : 0;
+    const narrationProvider = directed && input.narration !== 'none' ? resolveVoice(input.narration, input.voice).provider : undefined;
     const siteName = input.title || site.siteName;
     const devices: RunManifest['devices'] = {};
     const deviceList = input.devices;
@@ -350,6 +354,11 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
       mode: directed ? 'directed' : 'scroll',
       narration: input.narration,
       script,
+      metrics: {
+        captureMs: Date.now() - captureStarted,
+        ...(narrationChars ? { narrationChars, narrationProvider } : {}),
+        ...(script?.usage?.completionTokens ? { llmTokens: (script.usage.promptTokens ?? 0) + (script.usage.completionTokens ?? 0) } : {}),
+      },
     };
     manifest.quality = await qualityChecks(devices, outDir, site);
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
@@ -409,6 +418,9 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
     }
     manifest.narration = narration;
     if (script) manifest.script = script;
+    const m = manifest.metrics ?? {};
+    const spokenLang: 'en' | 'ar' = narration === 'ar' ? 'ar' : 'en';
+    manifest.metrics = { ...m, ...(narration !== 'none' ? { narrationChars: narrated.reduce((a, s) => a + s.narration[spokenLang].length, 0), narrationProvider: resolveVoice(narration, merged.voice).provider } : { narrationChars: 0 }) };
     manifest.finishedAt = new Date().toISOString();
     manifest.warnings = [];
     const errors = narrated.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);

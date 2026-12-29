@@ -454,6 +454,27 @@
   }
   const media = (job, rel) => (DEMO ? DEMO.media[rel] || '' : `/api/jobs/${job.id}/media/${rel}${ownerQuery()}`);
 
+  /* ---------- signed media links (short-lived, scoped) ---------- */
+  const linksFor = {};
+  async function hydrateMedia(job) {
+    if (!job || !job.manifest || DEMO) return;
+    const root = $('#resultBody');
+    if (!root) return;
+    const wanted = [...new Set(Array.from(root.querySelectorAll('[data-media]')).flatMap((el) => [el.dataset.media, el.dataset.mediaPoster].filter(Boolean)))].filter((rel) => !linksFor[`${job.id}|${rel}`]);
+    const apply = () => root.querySelectorAll('[data-media]').forEach((el) => {
+      const src = linksFor[`${job.id}|${el.dataset.media}`];
+      if (src) { if (el.tagName === 'A') { el.href = src; } else { el.src = src; } }
+      const poster = linksFor[`${job.id}|${el.dataset.mediaPoster}`];
+      if (poster) el.poster = poster;
+    });
+    if (!wanted.length) { apply(); return; }
+    try {
+      const { links } = await api(`/api/jobs/${job.id}/download-links`, { method: 'POST', body: JSON.stringify({ paths: wanted, ttlSec: 600 }) });
+      Object.entries(links).forEach(([rel, url]) => { linksFor[`${job.id}|${rel}`] = url; });
+      apply();
+    } catch (err) { toast(err.message, true); }
+  }
+
   /* ---------- toasts ---------- */
   function toast(message, bad = false) {
     const el = document.createElement('div');
@@ -860,6 +881,7 @@
     stage.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch { toast('Could not copy the link', true); }
     }));
+    hydrateMedia(job);
   }
 
   function evaluationHtml(ev, label) {
@@ -889,7 +911,7 @@
     return `<div class="browser"><div class="chrome"><i></i><i></i><i></i></div><div class="addr">${esc(address)}</div>${inner}</div>`;
   }
   const phoneFrame = (inner) => `<div class="phone"><div class="screen">${inner}</div></div>`;
-  const videoEl = (dev, devName, label) => `<video controls playsinline preload="metadata" poster="${media(state.current, dev.files.poster)}" data-dev="${devName}" aria-label="${esc(label)} walkthrough"><source src="${media(state.current, dev.files.video)}" type="video/mp4"></video>`;
+  const videoEl = (dev, devName, label) => `<video controls playsinline preload="metadata" data-media="${esc(dev.files.video)}" data-media-poster="${esc(dev.files.poster)}" data-dev="${devName}" aria-label="${esc(label)} walkthrough"></video>`;
   const chaptersEl = (dev, devName) => `<div class="chapters" data-chapters="${devName}">${dev.chapters.map((c, i) => `<button type="button" data-t="${c.start}">${esc(c.title)} <span>${fmtClock(c.start)}</span></button>`).join('')}</div>`;
   const downloadLinks = (dev) => {
     const items = [
@@ -899,7 +921,7 @@
       ['Full page (PNG)', dev.files.full],
       dev.files.social && ['Social card 1200×630 (JPG)', dev.files.social],
     ].filter(Boolean);
-    return items.map(([l, f]) => `<a class="ghost" href="${media(state.current, f)}" download><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.5v8m0 0 3-3m-3 3-3-3M2.5 13.5h11"/></svg>${l}</a>`).join('');
+    return items.map(([l, f]) => `<a class="ghost" data-media="${esc(f)}" download><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.5v8m0 0 3-3m-3 3-3-3M2.5 13.5h11"/></svg>${l}</a>`).join('');
   };
   const downloadsEl = (dev) => `<div class="downloads">${downloadLinks(dev)}</div>`;
   const downloadGroups = (devs) => `<div class="downloads">${devs.map((d) => `<div class="dl-group"><small>${d.label}</small><div>${downloadLinks(d)}</div></div>`).join('')}</div>`;
@@ -921,12 +943,12 @@
     const shot = (k) => {
       const d = devs[k];
       const page = d.pages[state.page] || d.pages[0];
-      const hero = media(state.current, page?.screenshots?.hero || d.files.hero);
-      const full = media(state.current, page?.screenshots?.full || d.files.full);
-      const frame = (src) => (k === 'desktop' ? browserFrame(`<img src="${src}" alt="${esc(page?.caption || 'Screenshot')}">`, state.current.manifest.url) : phoneFrame(`<img src="${src}" alt="${esc(page?.caption || 'Screenshot')}">`));
+      const heroRel = page?.screenshots?.hero || d.files.hero;
+      const fullRel = page?.screenshots?.full || d.files.full;
+      const frame = (rel) => (k === 'desktop' ? browserFrame(`<img data-media="${esc(rel)}" alt="${esc(page?.caption || 'Screenshot')}">`, state.current.manifest.url) : phoneFrame(`<img data-media="${esc(rel)}" alt="${esc(page?.caption || 'Screenshot')}">`));
       return `<div class="shots two">
-        <div class="shot ${k}"><div class="label"><b>Above the fold</b><small>What visitors see first</small></div>${frame(hero)}</div>
-        <div class="shot ${k}"><div class="label"><b>Full page</b><small>${page?.scrollHeight ? `${page.scrollHeight.toLocaleString()} px tall` : ''}</small></div><div class="scrollbox"><img src="${full}" alt="Full page screenshot" loading="lazy"></div></div>
+        <div class="shot ${k}"><div class="label"><b>Above the fold</b><small>What visitors see first</small></div>${frame(heroRel)}</div>
+        <div class="shot ${k}"><div class="label"><b>Full page</b><small>${page?.scrollHeight ? `${page.scrollHeight.toLocaleString()} px tall` : ''}</small></div><div class="scrollbox"><img data-media="${esc(fullRel)}" alt="Full page screenshot" loading="lazy"></div></div>
       </div>`;
     };
     const pager = pagesPager(devs);

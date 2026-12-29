@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CaptureInput, Job, JobStatus } from './types.ts';
@@ -61,6 +62,17 @@ export class JobStore {
     const deleted = this.jobs.delete(id);
     if (deleted) this.persist();
     return deleted;
+  }
+
+  /** Owner-less jobs from before ownership existed are orphaned: nobody may list, read or delete them. */
+  quarantineLegacy(): number {
+    let count = 0;
+    for (const job of this.list()) {
+      if (job.ownerHash) continue;
+      this.update(job.id, { ownerHash: createHash('sha256').update(randomBytes(32)).digest('hex') });
+      count++;
+    }
+    return count;
   }
 
   /** Jobs that were mid-flight when the process stopped can never finish: fail them with an explanation instead of spinning forever. */
