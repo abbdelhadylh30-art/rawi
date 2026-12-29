@@ -57,6 +57,46 @@ export function pageInfoInPage() {
 }
 
 /**
+ * Verbatim evidence for the scriptwriter: the page's own words, nothing inferred.
+ * Runs inside the page, so it must stay self-contained (no calls to sibling functions).
+ */
+export function collectEvidenceInPage() {
+  const meta = (selector: string) => document.querySelector(selector)?.getAttribute('content')?.trim() || '';
+  const icon = document.querySelector<HTMLLinkElement>('link[rel*="icon"]');
+  const headingEls = Array.from(document.querySelectorAll('h1, h2')).slice(0, 40);
+  const headings = headingEls.map((h) => ({ level: h.tagName, text: (h.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100) })).filter((h) => h.text);
+  const base = {
+    title: document.title.trim(),
+    description: meta('meta[name="description"]'),
+    siteName: meta('meta[property="og:site_name"]'),
+    ogTitle: meta('meta[property="og:title"]'),
+    lang: document.documentElement.lang || '',
+    favicon: icon?.href || '',
+    scrollHeight: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0),
+    wordCount: (document.body?.innerText || '').split(/\s+/).filter(Boolean).length,
+  };
+  const text = (el: Element) => ((el.textContent || el.getAttribute('aria-label') || '') as string).replace(/\s+/g, ' ').trim();
+  const visible = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 4 && r.height > 4;
+  };
+  const unique = (items: string[]) => Array.from(new Set(items.filter(Boolean)));
+  const inNav = Array.from(document.querySelectorAll('nav a[href], nav button, header a[href], [role="navigation"] a[href], [role="navigation"] button'));
+  const actions = Array.from(document.querySelectorAll('a[href], button')).filter((el) => !el.closest('nav, header, footer, [role="navigation"]'));
+  const paragraphs = Array.from(document.querySelectorAll('main p, article p, section p, p')).filter((p) => !p.closest('nav, header, footer'));
+  const items = Array.from(document.querySelectorAll('main li, article li, section li, li')).filter((li) => !li.closest('nav, header, footer'));
+  return {
+    ...base,
+    headline: headings.find((h) => h.level === 'H1')?.text ?? '',
+    headings: headings.map((h) => h.text),
+    nav: unique(inNav.filter(visible).map(text)).filter((t) => t.length <= 40).slice(0, 10),
+    ctas: unique(actions.filter(visible).map(text)).filter((t) => t.length >= 3 && t.length <= 40).slice(0, 8),
+    paragraphs: unique(paragraphs.filter(visible).map(text)).filter((t) => t.length >= 30 && t.length <= 400).slice(0, 6),
+    listItems: unique(items.filter(visible).map(text)).filter((t) => t.length >= 4 && t.length <= 120).slice(0, 10),
+  };
+}
+
+/**
  * Clicks "accept"-style buttons inside overlay-like containers (cookie banners,
  * consent walls, newsletter popups). Never clicks anything that looks like a
  * form submission, sign-in, purchase or account action.

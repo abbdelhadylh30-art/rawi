@@ -1,22 +1,36 @@
 import { chromium, type Browser } from 'playwright';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DEVICES, DEFAULTS, LIMITS } from './config.ts';
-import { collectLinksInPage, pageInfoInPage, rankLinks, captionFor, siteNameFor } from './discover.ts';
+import { collectEvidenceInPage, collectLinksInPage, pageInfoInPage, rankLinks, captionFor, siteNameFor } from './discover.ts';
 import { assertSafeUrl, normalizeUrl, UrlGuardError } from './guard.ts';
 import { collectCandidatesInPage, buildPlan } from './director.ts';
 import { contextOptions, dismissOverlays, documentMetrics, guardContext, settle } from './browser.ts';
 import { recordPages, recordScenes } from './record.ts';
-import { produceVideo, extractSocialCard, type SegmentSpec } from './post.ts';
-import { narrate, type Voice, resolveVoice } from './narrate.ts';
-import type { CaptureInput, DeviceName, DeviceResult, NarrationLang, PageRecord, Plan, ProgressEvent, QualityIssue, RunManifest, Scene, SceneRecord } from './types.ts';
+import { produceVideo, extractSocialCard, type SegmentSpec, type VideoStyle } from './post.ts';
+import { narrate, PERFORMANCE_BY_MODE, type Voice, resolveVoice } from './narrate.ts';
+import { writeScript, type PageEvidence } from './creative/index.ts';
+import { evaluateTechnical } from './creative/evaluate.ts';
+import { openingLine } from './creative/rules.ts';
+import type { CaptionCue, CaptureInput, CreativeOptions, DeviceName, DeviceResult, Evaluation, NarrationLang, PageRecord, Plan, ProgressEvent, QualityIssue, RunManifest, Scene, SceneRecord, Script } from './types.ts';
 
 export { UrlGuardError };
+
+export const DEFAULT_CREATIVE: CreativeOptions = { mode: 'professional', duration: 45, platform: 'web', captionStyle: 'subtitle' };
 
 export function normalizeInput(input: Partial<CaptureInput>): CaptureInput {
   const devices = (Array.isArray(input.devices) ? input.devices : ['desktop', 'mobile']).filter((d): d is DeviceName => d in DEVICES);
   const narration: NarrationLang = input.narration === 'en' || input.narration === 'ar' ? input.narration : 'none';
+  const c: Partial<CreativeOptions> = input.creative ?? {};
+  const creative: CreativeOptions = {
+    mode: c.mode === 'viral' || c.mode === 'story' ? c.mode : 'professional',
+    duration: [15, 30, 45, 60, 90].includes(Number(c.duration)) ? (Number(c.duration) as CreativeOptions['duration']) : DEFAULT_CREATIVE.duration,
+    platform: ['web', 'reels', 'shorts', 'youtube'].includes(String(c.platform)) ? (c.platform as CreativeOptions['platform']) : 'web',
+    audience: c.audience?.trim().slice(0, 120) || undefined,
+    tone: c.tone?.trim().slice(0, 60) || undefined,
+    captionStyle: c.captionStyle === 'kicker' || c.captionStyle === 'none' ? c.captionStyle : 'subtitle',
+  };
   return {
     url: String(input.url ?? ''),
     devices: devices.length ? Array.from(new Set(devices)) : ['desktop'],
@@ -31,7 +45,20 @@ export function normalizeInput(input: Partial<CaptureInput>): CaptureInput {
     title: input.title?.trim() || undefined,
     accent: /^#[0-9a-f]{6}$/i.test(input.accent ?? '') ? input.accent : DEFAULTS.accent,
     vertical: input.vertical ?? false,
+    creative,
   };
+}
+
+/** Keeps the free bytes on the data volume above a floor so a recording never dies half-written. */
+export function assertStorageAvailable(dir: string, minFreeBytes = 300 * 1024 * 1024): void {
+  try {
+    const s = statfsSync(dir);
+    const free = s.bavail * s.bsize;
+    if (free < minFreeBytes) throw new Error(`The worker is out of storage (${Math.round(free / 1024 / 1024)} MB free). Delete older captures or add a volume.`);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('The worker is out of storage')) throw err;
+    /* statfs unsupported: skip the check rather than block captures */
+  }
 }
 
 export interface SiteInfo {
@@ -41,10 +68,11 @@ export interface SiteInfo {
   finalUrl: string;
   pages: string[];
   plan?: Plan;
+  evidence: PageEvidence;
   voice?: Voice;
 }
 
-/** Reads the entry page: brand, main pages, and (for directed runs) a plan of scenes. */
+/** Reads the entry page: brand, main pages, verbatim evidence and (for directed runs) a plan of scenes. */
 export async function readSite(browser: Browser, entry: URL, input: CaptureInput, onProgress: (e: ProgressEvent) => void): Promise<SiteInfo> {
   onProgress({ stage: 'discover', message: input.mode === 'directed' ? 'Reading the site and looking for things worth showing…' : 'Reading the site and finding its main pages…', progress: 0.02 });
   const context = await browser.newContext(contextOptions(DEVICES.desktop));
@@ -54,6 +82,7 @@ export async function readSite(browser: Browser, entry: URL, input: CaptureInput
     await page.goto(entry.href, { waitUntil: 'domcontentloaded', timeout: DEFAULTS.navigationTimeoutMs });
     await settle(page);
     await dismissOverlays(page);
+    const evidence = await page.evaluate(collectEvidenceInPage);
     const info = await page.evaluate(pageInfoInPage);
     const metrics = await documentMetrics(page);
     let plan: Plan | undefined;
@@ -78,6 +107,7 @@ export async function readSite(browser: Browser, entry: URL, input: CaptureInput
       finalUrl: page.url(),
       pages: [entry.href, ...rankLinks(entry, links, input.maxPages - 1 + 3)],
       plan,
+      evidence,
     };
   } catch (err) {
     await context.close().catch(() => {});
@@ -85,26 +115,47 @@ export async function readSite(browser: Browser, entry: URL, input: CaptureInput
   }
 }
 
+/** Writes the script for a directed, narrated run. Silent and scroll-through runs need no script. */
+export async function writeScriptFor(site: SiteInfo, input: CaptureInput, url: string): Promise<Script | undefined> {
+  if (input.mode !== 'directed' || input.narration === 'none' || !site.plan) return undefined;
+  return writeScript({ evidence: site.evidence, plan: site.plan, options: input.creative ?? DEFAULT_CREATIVE, url, language: input.narration });
+}
+
+/** Lines for recording: the script's narration replaces the plan's placeholder lines. */
+export function scenesWithScript(plan: Plan, input: CaptureInput, script?: Script, sceneIds?: string[]): Scene[] {
+  let scenes = plan.scenes;
+  if (sceneIds?.length) scenes = scenes.filter((s) => sceneIds.includes(s.id));
+  if (!script) return scenes;
+  const lines = new Map(script.scenes.map((s) => [s.id, s.narration]));
+  return scenes.map((s) => (lines.has(s.id) ? { ...s, narration: lines.get(s.id) as Scene['narration'] } : s));
+}
+
 /** Turns scenes into video segments; holds are stretched to fit the narration. */
-function sceneSegments(scenes: SceneRecord[], total: number): SegmentSpec[] {
+function sceneSegments(scenes: SceneRecord[], script: Script | undefined, lang: NarrationLang): SegmentSpec[] {
   return scenes
     .filter((s) => typeof s.actionStart === 'number' && typeof s.actionEnd === 'number')
-    .map((s, i) => ({
-      start: s.actionStart as number,
-      end: s.actionEnd as number,
-      caption: s.caption || s.title,
-      sub: `Scene ${i + 1} of ${total}`,
-      focus: s.focus,
-      narrationFile: s.narrationFile,
-      minDuration: s.narrationDuration ? s.narrationDuration + 1.1 : undefined,
-    }));
+    .map((s, i) => {
+      const line = script?.scenes.find((x) => x.id === s.id);
+      return {
+        start: s.actionStart as number,
+        end: s.actionEnd as number,
+        caption: line?.onScreenText || s.caption || s.title,
+        sub: script ? `${i + 1} / ${scenes.length}` : `Scene ${i + 1} of ${scenes.length}`,
+        kicker: line?.onScreenText,
+        captions: lang === 'none' ? undefined : s.captions,
+        focus: s.focus,
+        narrationFile: s.narrationFile,
+        narrationDuration: s.narrationDuration,
+        minDuration: s.narrationDuration ? s.narrationDuration + 0.6 : undefined,
+      };
+    });
 }
 
 function pageSegments(pages: PageRecord[]): SegmentSpec[] {
   const usable = pages.filter((p) => typeof p.actionStart === 'number' && typeof p.actionEnd === 'number');
   return usable.map((p, i) => {
     const path = new URL(p.finalUrl || p.url).pathname.replace(/\/$/, '') || '/';
-    return { start: p.actionStart as number, end: p.actionEnd as number, caption: p.caption || p.title, sub: `${path} · ${i + 1} / ${usable.length}` };
+    return { start: p.actionStart as number, end: p.actionEnd as number, caption: p.caption || p.title, kicker: p.caption || p.title, sub: `${path} · ${i + 1} / ${usable.length}` };
   });
 }
 
@@ -142,18 +193,20 @@ async function qualityChecks(devices: RunManifest['devices'], runDir: string, si
   return issues;
 }
 
-export type NarratedScene = Scene & { narrationFile?: string; narrationDuration?: number; narrationError?: string };
+export type NarratedScene = Scene & { narrationFile?: string; narrationDuration?: number; captions?: CaptionCue[]; narrationError?: string };
 
-async function synthesizeScenes(scenes: Plan['scenes'], input: CaptureInput, cacheDir: string, onProgress: (e: ProgressEvent) => void): Promise<NarratedScene[]> {
+async function synthesizeScenes(scenes: Scene[], input: CaptureInput, cacheDir: string, onProgress: (e: ProgressEvent) => void): Promise<NarratedScene[]> {
   if (input.narration === 'none') return scenes;
   mkdirSync(cacheDir, { recursive: true });
   const voice = resolveVoice(input.narration, input.voice);
+  const performance = PERFORMANCE_BY_MODE[input.creative?.mode ?? 'professional'];
+  const pacing = input.creative?.mode === 'viral' ? 0.7 : 1;
   const out = [];
   for (const [i, scene] of scenes.entries()) {
     onProgress({ stage: 'narrate', message: `Writing the narration (${input.narration === 'ar' ? 'Arabic' : 'English'}) · scene ${i + 1} of ${scenes.length}`, progress: 0.06 + (0.04 * i) / scenes.length });
     try {
-      const audio = await narrate(scene.narration[input.narration], input.narration, { voice: voice.name, provider: input.tts, cacheDir });
-      out.push({ ...scene, narrationFile: audio.file, narrationDuration: audio.duration, holdMs: Math.max(scene.holdMs, Math.round((audio.duration + 0.9) * 1000)) });
+      const audio = await narrate(scene.narration[input.narration], input.narration, { voice: voice.name, provider: input.tts, cacheDir, performance });
+      out.push({ ...scene, narrationFile: audio.file, narrationDuration: audio.duration, captions: audio.captions, holdMs: Math.max(Math.round(scene.holdMs * pacing), Math.round((audio.duration + 0.5 + performance.pauseAfterMs / 1000) * 1000)) });
     } catch (err) {
       out.push({ ...scene, narrationError: err instanceof Error ? err.message : String(err) });
     }
@@ -161,7 +214,25 @@ async function synthesizeScenes(scenes: Plan['scenes'], input: CaptureInput, cac
   return out;
 }
 
-export async function captureSite(rawInput: CaptureInput, options: { outDir: string; onProgress?: (e: ProgressEvent) => void; plan?: Plan }): Promise<RunManifest> {
+function videoStyle(input: CaptureInput, script?: Script): VideoStyle {
+  return {
+    mode: input.creative?.mode ?? 'professional',
+    captionStyle: input.creative?.captionStyle ?? 'subtitle',
+    openingText: script && input.narration !== 'none' ? openingLine(script, input.narration) : undefined,
+    ctaText: script && input.narration !== 'none' ? script.cta[input.narration] : undefined,
+  };
+}
+
+export interface CaptureOptions {
+  outDir: string;
+  onProgress?: (e: ProgressEvent) => void;
+  plan?: Plan;
+  script?: Script;
+  /** Aborts recording between scenes when the runner gives up on the job. */
+  signal?: AbortSignal;
+}
+
+export async function captureSite(rawInput: CaptureInput, options: CaptureOptions): Promise<RunManifest> {
   const input = normalizeInput(rawInput);
   const onProgress = options.onProgress ?? (() => {});
   const startedAt = new Date();
@@ -169,6 +240,7 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
   const outDir = options.outDir;
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
+  assertStorageAvailable(outDir);
   const warnings: string[] = [];
 
   const entry = normalizeUrl(input.url);
@@ -179,8 +251,8 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
     const site = await readSite(browser, entry, input, onProgress);
     const directed = input.mode === 'directed';
     const plan = directed ? (options.plan ?? site.plan) : undefined;
-    let scenes = plan?.scenes ?? [];
-    if (directed && input.sceneIds?.length) scenes = scenes.filter((s) => input.sceneIds?.includes(s.id));
+    const script = options.script ?? (plan ? await writeScriptFor(site, input, entry.href) : undefined);
+    const scenes = plan ? scenesWithScript(plan, input, script, input.sceneIds) : [];
     const narrated = directed ? await synthesizeScenes(scenes, input, join(outDir, 'narration'), onProgress) : [];
     const narrationErrors = narrated.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);
     if (narrationErrors.length) warnings.push(`Narration unavailable: ${narrationErrors[0]}`);
@@ -190,8 +262,9 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
     const share = directed ? 0.82 / deviceList.length : 0.9 / deviceList.length;
 
     for (const [i, name] of deviceList.entries()) {
+      options.signal?.throwIfAborted();
       const profile = DEVICES[name];
-      const from = (directed ? 0.1 : 0.1) + share * i;
+      const from = 0.1 + share * i;
       const deviceDir = join(outDir, name);
       mkdirSync(deviceDir, { recursive: true });
       let pages: PageRecord[] = [];
@@ -200,13 +273,14 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
       try {
         onProgress({ stage: `record:${name}`, message: `Opening the ${profile.label.toLowerCase()} browser…`, progress: from });
         const raw = directed
-          ? await recordScenes(browser, profile, narrated, deviceDir, input, onProgress, [from, from + share * 0.7])
-          : await recordPages(browser, profile, site.pages, deviceDir, input, onProgress, [from, from + share * 0.65]);
+          ? await recordScenes(browser, profile, narrated, deviceDir, input, onProgress, [from, from + share * 0.7], options.signal)
+          : await recordPages(browser, profile, site.pages, deviceDir, input, onProgress, [from, from + share * 0.65], options.signal);
         pages = raw.pages;
         scenesOut = raw.scenes;
         shots = raw.shots;
+        options.signal?.throwIfAborted();
         onProgress({ stage: `edit:${name}`, message: `Editing the ${profile.label.toLowerCase()} walkthrough…`, progress: from + share * 0.7 });
-        const segments = directed ? sceneSegments(scenesOut, scenesOut.length) : pageSegments(pages);
+        const segments = directed ? sceneSegments(scenesOut, script, input.narration) : pageSegments(pages);
         const video = await produceVideo(browser, {
           rawVideoPath: raw.videoPath,
           profile,
@@ -214,8 +288,11 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
           site: { name: siteName, url: entry.href.replace(/\/$/, ''), hostname: entry.hostname, accent: input.accent ?? DEFAULTS.accent },
           outDir: deviceDir,
           vertical: name === 'mobile' && input.vertical,
+          style: videoStyle(input, script),
           onProgress: (p) => onProgress({ stage: `edit:${name}`, message: p.message, progress: from + share * (0.7 + 0.28 * p.progress) }),
         });
+        onProgress({ stage: `edit:${name}`, message: 'Checking the rendered video…', progress: from + share * 0.98 });
+        const evaluation: Evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: input.narration !== 'none', script });
         const firstOk = directed ? (shots ? { screenshots: shots } : undefined) : pages.find((p) => !p.error && p.screenshots);
         const rel = (p?: string) => (p ? relative(outDir, p) : undefined);
         const result: DeviceResult = {
@@ -229,18 +306,26 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
           chapters: video.chapters,
           pages: pages.map((p) => ({ ...p, screenshots: p.screenshots ? { hero: rel(p.screenshots.hero), full: rel(p.screenshots.full) } : undefined })),
           scenes: scenesOut.map((s) => ({ ...s, narrationFile: rel(s.narrationFile) })),
+          evaluation,
         };
         if (name === 'desktop' && firstOk?.screenshots?.hero) result.files.social = rel(await extractSocialCard(firstOk.screenshots.hero, deviceDir));
         devices[name] = result;
         const failed = directed ? scenesOut.filter((s) => s.error && typeof s.actionStart !== 'number') : pages.filter((p) => p.error);
         if (failed.length) warnings.push(`${profile.label}: ${failed.length} ${directed ? 'scene(s)' : 'page(s)'} could not be recorded.`);
+        const failedChecks = evaluation.checks.filter((c) => !c.passed);
+        if (failedChecks.length) warnings.push(`${profile.label}: ${failedChecks.map((c) => c.label).join(', ')} below target.`);
       } catch (err) {
+        if (options.signal?.aborted) throw err;
         devices[name] = {
           name, label: profile.label, status: 'error', error: err instanceof Error ? err.message : String(err),
           width: profile.video.width, height: profile.video.height, files: {}, chapters: [], pages, scenes: scenesOut,
         };
         warnings.push(`${profile.label} capture failed: ${devices[name].error}`);
       }
+    }
+
+    if (!Object.values(devices).some((d) => d.status === 'done')) {
+      throw new Error(`No video could be produced. ${Object.values(devices)[0]?.error ?? 'Nothing was recorded.'}`);
     }
 
     const finishedAt = new Date();
@@ -264,6 +349,7 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
       plan,
       mode: directed ? 'directed' : 'scroll',
       narration: input.narration,
+      script,
     };
     manifest.quality = await qualityChecks(devices, outDir, site);
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
@@ -274,20 +360,23 @@ export async function captureSite(rawInput: CaptureInput, options: { outDir: str
   }
 }
 
-/** Re-edits a finished capture from its raw footage, e.g. with narration in another language. No re-recording. */
-export async function rerender(previous: RunManifest, input: Partial<CaptureInput>, options: { outDir: string; onProgress?: (e: ProgressEvent) => void }): Promise<RunManifest> {
+/** Re-edits a finished capture from its raw footage, e.g. with another narration language or an edited script. No re-recording. */
+export async function rerender(previous: RunManifest, input: Partial<CaptureInput>, options: CaptureOptions & { rerender: { narration: NarrationLang; voice?: string; script?: Script } }): Promise<RunManifest> {
   const runDir = options.outDir;
   const onProgress = options.onProgress ?? (() => {});
   const manifest: RunManifest = JSON.parse(JSON.stringify(previous));
-  const narration: NarrationLang = input.narration === 'en' || input.narration === 'ar' ? input.narration : 'none';
+  const narration: NarrationLang = options.rerender.narration;
+  const merged: CaptureInput = { ...normalizeInput({ ...previousInput(previous, input), narration }), ...(input.creative ? { creative: normalizeInput({ creative: input.creative }).creative } : {}) };
+  const script = options.rerender.script ?? previous.script;
   const browser = await chromium.launch();
   try {
     const approved = new Set((Object.values(previous.devices)[0]?.scenes ?? []).map((s) => s.id));
-    const scenes = (previous.plan?.scenes ?? []).filter((s) => approved.has(s.id));
-    const narrated = await synthesizeScenes(scenes, { ...normalizeInput(previousInput(previous, input)), narration }, join(runDir, 'narration'), (e) => onProgress({ ...e, progress: 0.05 + e.progress * 0.5 }));
+    const scenes = scenesWithScript({ version: 1, scenes: previous.plan?.scenes ?? [], notes: [], skipped: [] }, merged, script, Array.from(approved));
+    const narrated = await synthesizeScenes(scenes, merged, join(runDir, 'narration'), (e) => onProgress({ ...e, progress: 0.05 + e.progress * 0.5 }));
     const byId = new Map(narrated.map((s) => [s.id, s]));
     const names = Object.keys(previous.devices) as DeviceName[];
     for (const [i, name] of names.entries()) {
+      options.signal?.throwIfAborted();
       const before = previous.devices[name];
       if (!before || before.status !== 'done') continue;
       const profile = DEVICES[name];
@@ -295,17 +384,19 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
       onProgress({ stage: `edit:${name}`, message: `Re-editing the ${profile.label.toLowerCase()} cut…`, progress: 0.1 + (0.9 * i) / names.length });
       const scenesOut: SceneRecord[] = (before.scenes ?? []).map((s) => {
         const n = byId.get(s.id) as NarratedScene | undefined;
-        return { ...s, narrationFile: n?.narrationFile, narrationDuration: n?.narrationDuration };
+        return { ...s, narrationFile: n?.narrationFile, narrationDuration: n?.narrationDuration, captions: n?.captions };
       });
       const video = await produceVideo(browser, {
         rawVideoPath: join(runDir, 'raw', `${name}.webm`),
         profile,
-        segments: sceneSegments(scenesOut, scenesOut.length),
+        segments: sceneSegments(scenesOut, script, narration),
         site: { name: previous.siteName, url: previous.url.replace(/\/$/, ''), hostname: new URL(previous.url).hostname, accent: previous.accent },
         outDir: deviceDir,
         vertical: Boolean(before.files.vertical),
+        style: videoStyle(merged, script),
         onProgress: (p) => onProgress({ stage: `edit:${name}`, message: p.message, progress: 0.1 + (0.9 * (i + p.progress)) / names.length }),
       });
+      const evaluation = await evaluateTechnical(video.file, { width: profile.video.width, height: profile.video.height, narrationExpected: narration !== 'none', script });
       const rel = (p?: string) => (p ? relative(runDir, p) : undefined);
       manifest.devices[name] = {
         ...before,
@@ -313,9 +404,11 @@ export async function rerender(previous: RunManifest, input: Partial<CaptureInpu
         videoDuration: video.duration,
         chapters: video.chapters,
         scenes: scenesOut.map((s) => ({ ...s, narrationFile: rel(s.narrationFile) })),
+        evaluation,
       };
     }
     manifest.narration = narration;
+    if (script) manifest.script = script;
     manifest.finishedAt = new Date().toISOString();
     manifest.warnings = [];
     const errors = narrated.filter((s): s is typeof s & { narrationError: string } => 'narrationError' in s).map((s) => s.narrationError);

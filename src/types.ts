@@ -41,6 +41,8 @@ export interface CaptureInput {
   accent?: string;
   /** Also render a 9:16 "phone in a blurred room" cut of the mobile video. */
   vertical?: boolean;
+  /** Script style, length and audience for the narration writer. */
+  creative?: CreativeOptions;
 }
 
 export interface ProgressEvent {
@@ -109,6 +111,8 @@ export interface DeviceResult {
   pages: PageRecord[];
   /** Recorded scenes for `directed` runs (one entry per approved scene). */
   scenes?: SceneRecord[];
+  /** Measured quality card for this device's video. */
+  evaluation?: Evaluation;
 }
 
 
@@ -164,6 +168,8 @@ export interface SceneRecord {
   focus?: { x: number; y: number; at: number };
   narrationFile?: string;
   narrationDuration?: number;
+  /** Narration subtitles timed from the start of the scene. */
+  captions?: CaptionCue[];
   error?: string;
 }
 
@@ -175,6 +181,152 @@ export interface QualityIssue {
 }
 
 export type TtsProviderName = 'edge' | 'azure' | 'elevenlabs';
+
+/* ---------- Creative intelligence ---------- */
+
+export type CreativeMode = 'professional' | 'viral' | 'story';
+export type CaptionStyle = 'subtitle' | 'kicker' | 'none';
+export type TargetPlatform = 'web' | 'reels' | 'shorts' | 'youtube';
+export type TargetDuration = 15 | 30 | 45 | 60 | 90;
+
+export interface CreativeOptions {
+  /** Who the video behaves like: a professional director, a viral creator or a brand storyteller. */
+  mode: CreativeMode;
+  /** Rough length the script is written to fit. */
+  duration: TargetDuration;
+  /** Where it will be published; drives orientation and caption sizing. */
+  platform: TargetPlatform;
+  /** Who the viewer is, in the user's words. Optional; the brief notes when it is unknown. */
+  audience?: string;
+  /** Tone of voice, e.g. "warm", "bold", "technical". Optional. */
+  tone?: string;
+  /** How narration text appears on screen. */
+  captionStyle: CaptionStyle;
+}
+
+/** Verbatim facts collected from the site. Scripts may only build on these. */
+export interface CreativeBrief {
+  siteName: string;
+  hostname: string;
+  url: string;
+  headline: string;
+  description: string;
+  title: string;
+  /** Best short phrase for what the site offers, taken from the page itself. */
+  offer: string;
+  language: Exclude<NarrationLang, 'none'>;
+  pageLang: string;
+  audience: string;
+  tone: string;
+  nav: string[];
+  ctas: string[];
+  sectionHeadings: string[];
+  paragraphs: string[];
+  listItems: string[];
+  /** Human labels for the interactions the director found, e.g. "theme switcher". */
+  interactions: string[];
+  wordCount: number;
+  scrollHeight: number;
+  /** Facts the brief could not find; the script must stay generic about them. */
+  unknown: string[];
+}
+
+export interface Hook {
+  id: string;
+  /** The creative angle this hook takes, e.g. "curiosity", "promise", "problem". */
+  angle: string;
+  narration: { en: string; ar: string };
+}
+
+export interface ScriptScene {
+  /** Matches a scene id in the plan. */
+  id: string;
+  /** What the viewer sees, described from the plan's steps. */
+  visual: string;
+  narration: { en: string; ar: string };
+  /** Short on-screen text (kicker) for this scene. */
+  onScreenText: string;
+  /** True when the scene opens the video. */
+  opening: boolean;
+}
+
+export interface Script {
+  version: 1;
+  mode: CreativeMode;
+  duration: TargetDuration;
+  platform: TargetPlatform;
+  brief: CreativeBrief;
+  hooks: Hook[];
+  selectedHook: number;
+  scenes: ScriptScene[];
+  cta: { en: string; ar: string };
+  title: string;
+  description: string;
+  captionCopy: string;
+  hashtags: string[];
+  /** Sum of title/outro cards plus every scene held long enough for its line. */
+  estimatedDurationSec: number;
+  /** `llm` when a language model wrote it, `rules` for the built-in writer. */
+  generator: 'llm' | 'rules';
+  /** Lines the grounding check replaced, durations that could not be met, missing facts. */
+  warnings: string[];
+}
+
+export interface CaptionCue {
+  text: string;
+  /** Seconds from the start of the scene. */
+  start: number;
+  end: number;
+}
+
+export interface VoicePerformance {
+  /** Speaking rate change in percent; 0 is the voice default. */
+  ratePercent: number;
+  /** Pitch change in Hz; 0 is the voice default. */
+  pitchHz: number;
+  /** Extra silence after the line, in milliseconds. */
+  pauseAfterMs: number;
+  /** Longest pause kept between sentences inside one line; longer pauses are shortened. */
+  maxPauseSec?: number;
+}
+
+export interface QualityDimension {
+  key: 'technical' | 'script' | 'hook' | 'delivery' | 'visual' | 'pacing' | 'accuracy';
+  label: string;
+  weight: number;
+  /** 0..10, or null when this dimension needs a human or a language model to judge. */
+  score: number | null;
+  /** How the score was produced: measured, modelled or pending review. */
+  source: 'measured' | 'pending';
+  notes: string[];
+}
+
+export interface Evaluation {
+  version: 1;
+  dimensions: QualityDimension[];
+  /** Weighted score out of 100 over the dimensions that could be scored. */
+  score: number | null;
+  /** True when creative dimensions still need a human or model review. */
+  technicalOnly: boolean;
+  measurements: {
+    width: number;
+    height: number;
+    fps: number;
+    durationSec: number;
+    videoDurationSec: number;
+    audioDurationSec: number;
+    hasAudio: boolean;
+    integratedLoudnessLufs: number | null;
+    truePeakDb: number | null;
+    blackSegments: number;
+    freezeSegments: number;
+    fastStart: boolean;
+    sceneCount: number;
+    narrationScenes: number;
+  };
+  checks: Array<{ id: string; label: string; passed: boolean; detail: string }>;
+  evaluatedAt: string;
+}
 
 export interface Chapter {
   title: string;
@@ -202,6 +354,9 @@ export interface RunManifest {
   plan?: Plan;
   mode: Direction;
   narration: NarrationLang;
+  /** The script the narration was written from, when one was used. */
+  script?: Script;
+  evaluation?: Evaluation;
 }
 
 export type JobStatus = 'queued' | 'running' | 'planned' | 'completed' | 'failed' | 'cancelled';
@@ -217,7 +372,11 @@ export interface Job {
   updatedAt: string;
   error?: string;
   plan?: Plan;
+  /** Evidence-based script shown for review before recording. */
+  script?: Script;
   manifest?: RunManifest;
   /** Set when the job is queued for re-editing instead of recording. */
-  rerender?: { narration: NarrationLang; voice?: string };
+  rerender?: { narration: NarrationLang; voice?: string; script?: Script };
+  /** SHA-256 of the owner token. Never sent to clients. */
+  ownerHash?: string;
 }

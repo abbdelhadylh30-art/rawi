@@ -7,7 +7,9 @@
     "start": "node src/cli.ts serve",
     "capture": "node src/cli.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "demo": "node scripts/build-demo.ts"
+    "demo": "node scripts/build-demo.ts",
+    "test": "node --test test/*.test.ts",
+    "serve": "node src/cli.ts serve"
   },
   "keywords": [],
   "author": "",

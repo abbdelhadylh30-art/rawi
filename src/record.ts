@@ -1,6 +1,5 @@
 import type { Browser, Page } from 'playwright';
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULTS } from './config.ts';
 import { captionFor, dismissBannersInPage, pageInfoInPage, smoothScrollToInPage, maxScroll } from './discover.ts';
@@ -27,8 +26,10 @@ async function screenshots(page: Page, dir: string): Promise<{ hero: string; ful
   return { hero, full };
 }
 
-async function openRecording(browser: Browser, profile: DeviceProfile, input: CaptureInput, cursor: boolean) {
-  const videoDir = mkdtempSync(join(tmpdir(), 'rawi-video-'));
+async function openRecording(browser: Browser, profile: DeviceProfile, input: CaptureInput, cursor: boolean, outDir: string) {
+  // Keep the raw footage on the same filesystem as the run folder: /tmp may be a
+  // different device from a mounted data volume, and rename() cannot cross devices.
+  const videoDir = mkdtempSync(join(outDir, '.video-'));
   const context = await browser.newContext(contextOptions(profile, videoDir));
   if (cursor) await context.addInitScript(CURSOR_INIT_SCRIPT);
   await guardContext(context, input.allowPrivate);
@@ -43,7 +44,13 @@ async function finishRecording(recording: Awaited<ReturnType<typeof openRecordin
   const rawDir = join(outDir, '..', 'raw');
   mkdirSync(rawDir, { recursive: true });
   const videoPath = join(rawDir, `${name}.webm`);
-  renameSync(tempPath, videoPath);
+  try {
+    renameSync(tempPath, videoPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    copyFileSync(tempPath, videoPath);
+    unlinkSync(tempPath);
+  }
   rmSync(recording.videoDir, { recursive: true, force: true });
   return videoPath;
 }
@@ -67,13 +74,15 @@ export async function recordPages(
   input: CaptureInput,
   onProgress: (e: ProgressEvent) => void,
   progressRange: [number, number],
+  signal?: AbortSignal,
 ): Promise<RawRecording> {
-  const recording = await openRecording(browser, profile, input, false);
+  const recording = await openRecording(browser, profile, input, false, outDir);
   const { page, startedAt } = recording;
   const records: PageRecord[] = [];
   const visited = new Set<string>();
 
   for (const url of candidates) {
+    signal?.throwIfAborted();
     const done = records.filter((r) => !r.error).length;
     if (done >= input.maxPages) break;
     const [from, to] = progressRange;
@@ -122,19 +131,21 @@ export async function recordPages(
 export async function recordScenes(
   browser: Browser,
   profile: DeviceProfile,
-  scenes: Array<Scene & { narrationFile?: string; narrationDuration?: number }>,
+  scenes: Array<Scene & { narrationFile?: string; narrationDuration?: number; captions?: import('./types.ts').CaptionCue[] }>,
   outDir: string,
   input: CaptureInput,
   onProgress: (e: ProgressEvent) => void,
   progressRange: [number, number],
+  signal?: AbortSignal,
 ): Promise<RawRecording> {
-  const recording = await openRecording(browser, profile, input, true);
+  const recording = await openRecording(browser, profile, input, true, outDir);
   const { page, startedAt } = recording;
   const records: SceneRecord[] = [];
   const entry = new URL(scenes[0]?.url ?? input.url);
   let shots: { hero: string; full: string } | undefined;
 
   for (const [index, scene] of scenes.entries()) {
+    signal?.throwIfAborted();
     const [from, to] = progressRange;
     onProgress({
       stage: `record:${profile.name}`,
@@ -205,7 +216,7 @@ export async function recordScenes(
       await sleep(hold * 1000);
       const actionEnd = (Date.now() - startedAt) / 1000;
       await page.screenshot({ path: join(outDir, `.scene-${index + 1}.png`) }).catch(() => {});
-      Object.assign(record, { actionStart, actionEnd, finalUrl: page.url(), focus, narrationFile: scene.narrationFile, narrationDuration: scene.narrationDuration });
+      Object.assign(record, { actionStart, actionEnd, finalUrl: page.url(), focus, narrationFile: scene.narrationFile, narrationDuration: scene.narrationDuration, captions: scene.captions });
       if (problems.length) record.error = problems.join('; ');
     } catch (err) {
       record.error = err instanceof Error ? err.message : String(err);
