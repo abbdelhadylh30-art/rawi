@@ -2,11 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { open } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
 import { DEFAULTS, PROJECT_ROOT } from './config.ts';
 import { normalizeInput } from './capture.ts';
 import { VOICES, edgeTtsAvailable } from './narrate.ts';
 import { JobRunner } from './runner.ts';
 import { JobStore } from './store.ts';
+import { llmConfigured } from './creative/llm.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -19,6 +21,8 @@ const MIME: Record<string, string> = {
 };
 
 const MAX_BODY = 64 * 1024;
+const OWNER_HEADER = 'x-rawi-owner';
+const OWNER_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 class HttpError extends Error {
   status: number;
@@ -55,6 +59,20 @@ function isLocalHostHeader(host: string | undefined): boolean {
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host ?? '');
 }
 
+/** Client IP behind Vercel's rewrite and Railway's edge, falling back to the socket peer. */
+export function clientIp(req: IncomingMessage): string {
+  const h = req.headers;
+  const vercel = h['x-vercel-forwarded-for'];
+  if (typeof vercel === 'string' && vercel.trim()) return vercel.split(',')[0].trim();
+  const real = h['x-real-ip'];
+  if (typeof real === 'string' && real.trim()) return real.trim();
+  const forwarded = h['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
+  return (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
+}
+
+const hashOwner = (token: string) => createHash('sha256').update(token).digest('hex');
+
 /** Serves a media file with HTTP Range support so videos can seek. */
 async function serveFile(res: ServerResponse, filePath: string): Promise<void> {
   if (!existsSync(filePath) || !statSync(filePath).isFile()) throw new HttpError(404, 'Not found');
@@ -90,39 +108,70 @@ export interface ServerOptions {
   expose?: boolean;
   /** Allow cross-origin API calls (used when the frontend is hosted separately). */
   cors?: boolean;
-  /** Max capture submissions per IP per hour (hosted mode). 0 disables the limit. */
+  /** Max capture submissions per client per hour (hosted mode). 0 disables the limit. */
   maxJobsPerHour?: number;
+  /** Permit private-network targets. Only honoured when set explicitly; hosted workers must leave this off. */
+  allowPrivate?: boolean;
+  /** Finished runs kept on disk. */
+  maxRuns?: number;
+  /** Hours before a finished run is deleted. */
+  retentionHours?: number;
+  /** Hard limit for one job before it is stopped. */
+  jobTimeoutMs?: number;
 }
 
 export function createApp(options: ServerOptions) {
   const store = new JobStore(options.dataDir);
-  const runner = new JobRunner(store, options.dataDir);
+  const runner = new JobRunner(store, options.dataDir, { maxRuns: options.maxRuns, retentionHours: options.retentionHours, jobTimeoutMs: options.jobTimeoutMs });
   const publicDir = join(PROJECT_ROOT, 'public');
   const jobCounts = new Map<string, { count: number; resetAt: number }>();
 
-  const tooManyJobs = (ip: string): boolean => {
+  const tooMany = (keys: string[]): string | null => {
     const limit = options.maxJobsPerHour ?? 0;
-    if (!limit) return false;
+    if (!limit) return null;
     const now = Date.now();
-    const entry = jobCounts.get(ip);
-    if (!entry || entry.resetAt < now) {
-      jobCounts.set(ip, { count: 1, resetAt: now + 3_600_000 });
-      return false;
+    for (const key of keys) {
+      const entry = jobCounts.get(key);
+      if (!entry || entry.resetAt < now) continue;
+      if (entry.count + 1 > limit) return key.split(':')[0];
     }
-    entry.count += 1;
-    if (jobCounts.size > 5_000) jobCounts.clear();
-    return entry.count > limit;
+    for (const key of keys) {
+      const entry = jobCounts.get(key);
+      if (!entry || entry.resetAt < now) jobCounts.set(key, { count: 1, resetAt: now + 3_600_000 });
+      else entry.count += 1;
+    }
+    if (jobCounts.size > 10_000) jobCounts.clear();
+    return null;
+  };
+
+  const ownerToken = (req: IncomingMessage, url: URL): string | undefined => {
+    const header = req.headers[OWNER_HEADER];
+    if (typeof header === 'string' && header.trim()) return header.trim();
+    const query = url.searchParams.get('o');
+    return query ? query : undefined;
+  };
+  const canAccess = (job: { ownerHash?: string }, token?: string): boolean => !job.ownerHash || (Boolean(token) && hashOwner(token as string) === job.ownerHash);
+  /** Full job without the owner hash, for endpoints that return one job. */
+  const ownJob = (job: import('./types.ts').Job) => { const { ownerHash: _owner, ...rest } = job; void _owner; return rest; };
+  /** Job without its manifest, for the history list. */
+  const publicJob = (job: import('./types.ts').Job) => summary(ownJob(job));
+  const requireAccess = (id: string, token?: string) => {
+    const job = store.get(id);
+    if (!job || !canAccess(job, token)) throw new HttpError(404, 'Unknown capture.');
+    return job;
   };
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const method = req.method ?? 'GET';
     const path = decodeURIComponent(url.pathname);
+    let token: string | undefined;
     try {
       if (!options.expose && !isLocalHostHeader(req.headers.host)) throw new HttpError(403, 'Only local access is allowed.');
       if (options.cors) {
         res.setHeader('access-control-allow-origin', '*');
-        res.setHeader('access-control-allow-headers', 'content-type');
+        res.setHeader('access-control-allow-headers', 'content-type, ' + OWNER_HEADER);
+        res.setHeader('access-control-expose-headers', 'content-range, accept-ranges, content-length');
         res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
         if (method === 'OPTIONS') {
           res.writeHead(204);
@@ -130,6 +179,8 @@ export function createApp(options: ServerOptions) {
           return;
         }
       }
+      token = ownerToken(req, url);
+      if (token && !OWNER_RE.test(token)) throw new HttpError(400, 'The owner token is malformed.');
       if (path === '/healthz') {
         sendJson(res, 200, { ok: true, version: 1, uptimeSec: Math.round(process.uptime()) });
         return;
@@ -145,26 +196,32 @@ export function createApp(options: ServerOptions) {
         const origin = req.headers.origin;
         if (!options.cors && method !== 'GET' && origin && origin !== `http://${req.headers.host}`) throw new HttpError(403, 'Cross-origin requests are not allowed.');
         if (path === '/api/jobs' && method === 'GET') {
-          sendJson(res, 200, { jobs: store.list().map(summary) });
+          const hash = token ? hashOwner(token) : undefined;
+          const jobs = store.list().filter((j) => (hash ? j.ownerHash === hash : !j.ownerHash));
+          sendJson(res, 200, { jobs: jobs.map(publicJob) });
           return;
         }
         if (path === '/api/jobs' && method === 'POST') {
-          const ip = (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
-          if (tooManyJobs(ip)) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} captures per hour. Try again later.`);
+          const ip = clientIp(req);
+          const issued = !token;
+          const owner = token ?? randomBytes(24).toString('base64url');
           const body = await readJson(req);
-          const input = normalizeInput(body as Record<string, never>);
           if (!String(body.url ?? '').trim()) throw new HttpError(400, 'Enter a website address.');
-          const job = runner.submit(input);
-          sendJson(res, 201, { job });
+          // Only well-formed requests count against the budget.
+          const limited = tooMany([`ip:${ip}`, `owner:${hashOwner(owner)}`]);
+          if (limited) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} captures per hour per ${limited}. Try again later.`);
+          // Hosted workers never follow a request into a private network, whatever the client asks for.
+          const input = normalizeInput({ ...(body as Record<string, never>), allowPrivate: options.allowPrivate === true ? Boolean(body.allowPrivate) : false });
+          const job = runner.submit(input, hashOwner(owner));
+          sendJson(res, 201, { job: ownJob(job), ...(issued ? { owner } : {}) });
           return;
         }
-        const events = /^\/api\/jobs\/([A-Za-z0-9-]+)(\/events|\/approve|\/render|\/media\/.+)?$/.exec(path);
+        const events = /^\/api\/jobs\/([A-Za-z0-9-]+)(\/events|\/approve|\/render|\/script|\/cancel|\/evaluation|\/media\/.+)?$/.exec(path);
         if (events) {
-          const job = store.get(events[1]);
-          if (!job) throw new HttpError(404, 'Unknown capture.');
+          const job = requireAccess(events[1], token);
           if (events[2] === '/events' && method === 'GET') {
             res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-            const write = (j: typeof job) => res.write(`event: job\ndata: ${JSON.stringify(j)}\n\n`);
+            const write = (j: typeof job) => res.write(`event: job\ndata: ${JSON.stringify(ownJob(j))}\n\n`);
             write(job);
             const unsubscribe = runner.subscribe(job.id, write);
             const heartbeat = setInterval(() => res.write(': ping\n\n'), 15_000);
@@ -185,19 +242,39 @@ export function createApp(options: ServerOptions) {
           if (events[2] === '/approve' && method === 'POST') {
             const body = await readJson(req);
             const ids = Array.isArray(body.sceneIds) ? body.sceneIds.map(String) : undefined;
-            const updated = runner.approve(job.id, ids);
-            sendJson(res, 200, { job: updated });
+            sendJson(res, 200, { job: ownJob(runner.approve(job.id, ids, body.script && typeof body.script === 'object' ? (body.script as never) : undefined)) });
             return;
           }
           if (events[2] === '/render' && method === 'POST') {
             const body = await readJson(req);
+            const limited = tooMany([`ip:${clientIp(req)}`, `owner:${hashOwner(token ?? 'anonymous')}`]);
+            if (limited) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} renders per hour per ${limited}. Try again later.`);
             const narration = body.narration === 'en' || body.narration === 'ar' || body.narration === 'none' ? body.narration : undefined;
-            const updated = runner.render(job.id, { narration, voice: typeof body.voice === 'string' ? body.voice : undefined });
-            sendJson(res, 200, { job: updated });
+            sendJson(res, 200, { job: ownJob(runner.render(job.id, { narration, voice: typeof body.voice === 'string' ? body.voice : undefined, script: body.script && typeof body.script === 'object' ? (body.script as never) : undefined })) });
+            return;
+          }
+          if (events[2] === '/script' && method === 'POST') {
+            const body = await readJson(req);
+            const limited = tooMany([`ip:${clientIp(req)}`, `owner:${hashOwner(token ?? 'anonymous')}`]);
+            if (limited) throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} rewrites per hour per ${limited}. Try again later.`);
+            const patch: Record<string, unknown> = {};
+            for (const key of ['mode', 'duration', 'platform', 'audience', 'tone', 'captionStyle', 'language', 'hooksOnly']) if (key in body) patch[key] = body[key];
+            sendJson(res, 200, { job: ownJob(await runner.rewriteScript(job.id, patch as never)) });
+            return;
+          }
+          if (events[2] === '/cancel' && method === 'POST') {
+            sendJson(res, 200, { job: ownJob(runner.cancel(job.id) ?? job) });
+            return;
+          }
+          if (events[2] === '/evaluation' && method === 'POST') {
+            const body = await readJson(req);
+            const scores = body.scores && typeof body.scores === 'object' ? (body.scores as Record<string, unknown>) : {};
+            const updated = runner.judge(job.id, scores as never, 'human');
+            sendJson(res, 200, { job: ownJob(updated ?? job) });
             return;
           }
           if (!events[2] && method === 'GET') {
-            sendJson(res, 200, { job });
+            sendJson(res, 200, { job: ownJob(job) });
             return;
           }
           if (!events[2] && method === 'DELETE') {
@@ -208,12 +285,20 @@ export function createApp(options: ServerOptions) {
         }
         if (path === '/api/config' && method === 'GET') {
           sendJson(res, 200, {
-            version: 1,
+            version: 2,
             limits: { maxPages: 5 },
             defaults: { maxPages: DEFAULTS.maxPages },
             voices: VOICES,
             edgeTts: await edgeTtsAvailable(),
             narrationConfigured: { azure: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION), elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY) },
+            allowPrivate: options.allowPrivate === true,
+            llm: llmConfigured(),
+            creative: {
+              modes: [{ id: 'professional', label: 'Professional' }, { id: 'viral', label: 'Viral-style' }, { id: 'story', label: 'Brand story' }],
+              durations: [15, 30, 45, 60, 90],
+              platforms: [{ id: 'web', label: 'Web' }, { id: 'reels', label: 'Reels' }, { id: 'shorts', label: 'Shorts' }, { id: 'youtube', label: 'YouTube' }],
+              captionStyles: [{ id: 'subtitle', label: 'Subtitles' }, { id: 'kicker', label: 'Scene labels' }, { id: 'none', label: 'No captions' }],
+            },
           });
           return;
         }
@@ -242,7 +327,7 @@ export function createApp(options: ServerOptions) {
   };
 }
 
-function summary(job: ReturnType<JobStore['list']>[number]) {
+function summary(job: import('./types.ts').Job) {
   const { manifest, ...rest } = job;
   return {
     ...rest,

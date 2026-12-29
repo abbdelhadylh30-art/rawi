@@ -68,7 +68,8 @@ const devices = String(values.devices)
 if (command === 'serve') {
   const dataDir = resolve(String(values.data));
   mkdirSync(dataDir, { recursive: true });
-  const app = createApp({ dataDir, port: Number(values.port) });
+  // Local studio: only reachable from this machine, so capturing localhost targets stays allowed.
+  const app = createApp({ dataDir, port: Number(values.port), allowPrivate: true });
   const url = await app.listen();
   console.log(`Rawi studio → ${url}\nPress Ctrl+C to stop.`);
 } else {
