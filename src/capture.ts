@@ -329,7 +329,8 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
     }
 
     if (!Object.values(devices).some((d) => d.status === 'done')) {
-      throw new Error(`No video could be produced. ${Object.values(devices)[0]?.error ?? 'Nothing was recorded.'}`);
+      const reasons = Object.values(devices).map((d) => `${d.label}: ${d.error ?? 'unknown error'}`).join(' | ');
+      throw new Error(`No video could be produced. ${reasons}`);
     }
 
     const finishedAt = new Date();

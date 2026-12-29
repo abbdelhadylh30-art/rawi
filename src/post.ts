@@ -33,7 +33,7 @@ function run(command: string, args: string[], onLine?: (line: string) => void): 
     child.on('error', (err) => reject(new Error(`${command} could not start: ${err.message}`)));
     child.on('close', (code) => {
       if (code === 0) resolve(stdout);
-      else reject(new Error(`${command} exited with code ${code}\n${stderr.trim().split('\n').slice(-8).join('\n')}`));
+      else reject(new Error(`${command} exited with code ${code}\n${stderr.trim().split('\n').slice(-8).join('\n')}\ncommand: ${command} ${args.join(' ').slice(0, 1200)}`));
     });
   });
 }
@@ -48,7 +48,9 @@ export async function probe(file: string): Promise<{ duration: number; width: nu
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
 async function renderHtml(browser: Browser, file: string, width: number, height: number, html: string, transparent: boolean): Promise<void> {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+  // 1x: every overlay is decoded inside an ffmpeg filter graph next to a running
+  // Chromium, and 2x bitmaps made renders out-of-memory on small containers.
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   try {
     const page = await context.newPage();
     await page.setContent(html, { waitUntil: 'load' });
@@ -258,7 +260,7 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
   const renderClip = async (file: string, duration: number, vf: string, inputs: string[]) => {
     let lastReport = 0;
     await run('ffmpeg', [
-      '-hide_banner', '-y', '-loglevel', 'error', '-stats', ...inputs,
+      '-hide_banner', '-y', '-loglevel', 'error', '-stats', '-threads', '2', '-filter_complex_threads', '2', ...inputs,
       '-filter_complex', vf, '-map', '[v]', '-t', duration.toFixed(3),
       '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), file,
     ], (text) => {
@@ -298,7 +300,7 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
     await renderClip(
       join(workDir, '00-title.mp4'),
       titleSeconds,
-      `[0:v]scale=w='trunc(iw*(1+${zoom}*t/${titleSeconds})/2)*2':h='trunc(ih*(1+${zoom}*t/${titleSeconds})/2)*2':eval=frame,crop=${w * 2}:${h * 2},scale=${w}:${h}:flags=lanczos,fps=${FPS},format=yuv420p${cardDips(titleSeconds)}[v]`,
+      `[0:v]scale=w='trunc(iw*(1+${zoom}*t/${titleSeconds}))':h='trunc(ih*(1+${zoom}*t/${titleSeconds}))':eval=frame,crop='trunc(iw/2)*2':'trunc(ih/2)*2',scale=${w}:${h}:flags=lanczos,fps=${FPS},format=yuv420p${cardDips(titleSeconds)}[v]`,
       ['-loop', '1', '-framerate', String(FPS), '-t', String(titleSeconds), '-i', titlePng],
     );
     onProgressOverride(savedProgress);
@@ -330,7 +332,8 @@ export async function produceVideo(browser: Browser, opts: ProduceOptions): Prom
       cleanup.push(kickerPng);
       overlays.push({ png: kickerPng, enable: `between(t,0.45,${Math.max(1.2, Math.min(3.8, seg.duration - 0.5)).toFixed(2)})` });
       if (style.captionStyle === 'subtitle') {
-        for (const [c, cue] of (seg.captions ?? []).entries()) {
+        const cues = (seg.captions ?? []).slice(0, 6);
+        for (const [c, cue] of cues.entries()) {
           const cuePng = join(outDir, `.cue-${i}-${c}.png`);
           await renderHtml(browser, cuePng, w, h, subtitleHtml(w, h, cue.text), true);
           cleanup.push(cuePng);
