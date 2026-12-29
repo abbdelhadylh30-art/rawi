@@ -267,6 +267,8 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
 
     for (const [i, name] of deviceList.entries()) {
       options.signal?.throwIfAborted();
+      // The browser is closed after each device's overlay rendering to free memory for ffmpeg.
+      browser = browser ?? await chromium.launch();
       const profile = DEVICES[name];
       const from = 0.1 + share * i;
       const deviceDir = join(outDir, name);
@@ -333,7 +335,6 @@ export async function captureSite(rawInput: CaptureInput, options: CaptureOption
         if (failedChecks.length) warnings.push(`${profile.label}: ${failedChecks.map((c) => c.label).join(', ')} below target.`);
       } catch (err) {
         if (options.signal?.aborted) throw err;
-        if (!browser) browser = await chromium.launch();
         devices[name] = {
           name, label: profile.label, status: 'error', error: err instanceof Error ? err.message : String(err),
           width: profile.video.width, height: profile.video.height, files: {}, chapters: [], pages, scenes: scenesOut,
