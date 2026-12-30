@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/server.ts';
@@ -411,4 +411,27 @@ test('export links are refused while a blocking technical check fails, until the
   assert.equal(app.store.get(job.id)!.manifest!.release!.overridden, true);
   const auditLines = readFileSync(join(dataDir, 'audit.jsonl'), 'utf8').split('\n').filter((l) => l.includes(job.id));
   assert.ok(auditLines.some((l) => l.includes('release.overridden')));
+});
+
+test('when the data volume runs short, the oldest finished runs are removed first so a capture has room', async () => {
+  const created: string[] = [];
+  for (const [i, status] of ['completed', 'completed', 'completed', 'running'].entries()) {
+    const job = app.store.create({ url: `https://space-${i}.invalid`, devices: ['desktop'], maxPages: 1 } as never);
+    created.push(job.id);
+    await new Promise((r) => setTimeout(r, 5));
+    app.store.update(job.id, { status: status as never, stage: 'done', message: 'Done' });
+    mkdirSync(join(dataDir, 'runs', job.id), { recursive: true });
+  }
+  const [old, mid, newest, running] = created;
+  // A margin no volume can satisfy: every finished run but the newest goes; the run in hand is never touched.
+  // (Other tests may leave finished jobs behind; they are pruned too — only this test's jobs are asserted.)
+  const pruned = app.runner.ensureSpace(running, Number.MAX_SAFE_INTEGER).filter((id) => created.includes(id));
+  assert.deepEqual(pruned.sort(), [mid, old].sort());
+  const left = app.store.list().map((j) => j.id);
+  assert.ok(left.includes(newest) && left.includes(running) && !left.includes(old) && !left.includes(mid));
+  assert.ok(existsSync(join(dataDir, 'runs', running)), 'the run in hand stays');
+  assert.ok(!existsSync(join(dataDir, 'runs', old)), 'the oldest run folder is gone');
+  // With room to spare nothing is removed.
+  assert.deepEqual(app.runner.ensureSpace(running, 0), []);
+  for (const id of created) rmSync(join(dataDir, 'runs', id), { recursive: true, force: true });
 });

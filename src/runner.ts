@@ -1,4 +1,7 @@
-import { rmSync } from 'node:fs';
+import { rmSync, statfsSync } from 'node:fs';
+
+/** Free space a capture needs on the data volume beyond the capture's own minimum: room for raw footage. */
+export const STORAGE_MARGIN_BYTES = 450 * 1024 * 1024;
 import { join } from 'node:path';
 import { captureSite, DEFAULT_CREATIVE, loadManifest, normalizeInput, readSite, rerender, writeScriptFor, UrlGuardError } from './capture.ts';
 import { applyJudgement, judgeScript, releaseBlockersOf, type JudgeScores } from './creative/evaluate.ts';
@@ -56,6 +59,22 @@ export class JobRunner {
   }
 
   /** Called once at boot: fail jobs interrupted by a restart and trim old runs. */
+  /** Removes the oldest finished runs, newest kept, until the data volume has `minFreeBytes` free. Count and age
+   *  limits apply on top afterwards; the run in hand and the newest finished one always stay. */
+  ensureSpace(currentId: string, minFreeBytes: number): string[] {
+    const pruned: string[] = [];
+    const finished = () => this.store.list().filter((j) => ['completed', 'failed', 'cancelled'].includes(j.status));
+    for (let keep = finished().filter((j) => j.id !== currentId).length; keep > 1; keep--) {
+      let free = Number.POSITIVE_INFINITY;
+      try { const s = statfsSync(this.dataDir); free = s.bavail * s.bsize; } catch { break; }
+      if (free >= minFreeBytes) break;
+      const removed = this.store.prune({ maxRuns: keep - 1, maxAgeHours: this.options.retentionHours, runDirOf: (id) => this.runDir(id) });
+      if (!removed.length) break;
+      pruned.push(...removed);
+    }
+    return pruned;
+  }
+
   recover(): { interrupted: number; pruned: string[] } {
     const interrupted = this.store.recoverInterrupted();
     const pruned = this.store.prune({ maxRuns: this.options.maxRuns, maxAgeHours: this.options.retentionHours, runDirOf: (id) => this.runDir(id) });
@@ -301,6 +320,9 @@ export class JobRunner {
             await browser.close();
           }
         } else {
+          // A small hosted volume fills with raw footage: make room by removing the oldest finished runs first.
+          const pruned = this.ensureSpace(id, STORAGE_MARGIN_BYTES);
+          if (pruned.length) console.log(JSON.stringify({ event: 'runs.pruned.for.space', pruned, job: id }));
           const manifest = await captureSite(job.input, { outDir: this.runDir(id), onProgress: report, plan: job.plan, script: job.script, signal: controller.signal, analysis: job.analysis });
           manifest.metrics = { ...manifest.metrics, estimatedCostUsd: estimateCostUsd(manifest.metrics ?? {}, process.env) };
           console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'job.completed', jobId: id, seconds: Math.round((Date.now() - started) / 1000), costUsd: manifest.metrics?.estimatedCostUsd, narration: manifest.metrics?.narrationProvider }));
