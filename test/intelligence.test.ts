@@ -489,7 +489,10 @@ test('a line that would crowd scenes out of the storyboard is shortened at a sen
 test('a line is only ever spoken in its own script: an Arabic page narrated in English never gets Arabic words as its English line', async () => {
   const { analysis } = await analyse('realestate');
   const listing = analysis.pages.find((pg) => pg.type === 'listing' && pg.status === 'ok')!;
-  // The page's own description stands in for an Arabic site's sentence.
+  // An Arabic site: the entry page's own words are Arabic and the listing's description stands in for its sentence.
+  analysis.pages[0].lang = 'ar';
+  analysis.pages[0].headings[0] = { ...analysis.pages[0].headings[0], text: 'عقارك القادم يبدأ من هنا', level: 'H1' };
+  analysis.pages[0].description = 'مكتب عقارات متكامل في الدمام والمنطقة الشرقية.';
   listing.description = 'تصفح العقارات المميزة في المنطقة الشرقية. عمارات استثمارية وأراضٍ سكنية.';
   const plan = rulePlanFromMap(analysis);
   const arabicScene = plan.scenes.find((sc) => sc.kind === 'listing')!;
@@ -498,4 +501,7 @@ test('a line is only ever spoken in its own script: an Arabic page narrated in E
   const line = script.scenes.find((sc) => sc.id === arabicScene.id)!.narration;
   assert.ok(!/[\u0600-\u06FF]/.test(line.en), `English line has no Arabic script: ${line.en}`);
   assert.ok(/[\u0600-\u06FF]/.test(line.ar), 'the Arabic line is Arabic');
+  const intro = script.scenes[0].narration.en;
+  assert.ok(!/[\u0600-\u06FF]/.test(intro), `the opening line quotes no Arabic either: ${intro}`);
+  assert.equal(script.selectedHook, 1, 'English narration of an Arabic page opens on the orientation hook');
 });

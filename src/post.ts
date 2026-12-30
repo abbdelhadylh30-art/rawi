@@ -10,6 +10,9 @@ const AUDIO_LEAD = 0.3;
 const AUDIO_TAIL = 0.4;
 /** Footage is never played faster than this, even when a scene was recorded much longer than its line.
  *  Storyboards are sized to the target before recording (see timeline.ts), so a higher cap is not needed. */
+// x264's lookahead and reference frames are its memory: bounded in every encode, so an edit fits a small
+// container (the first live edit of a heavy site was killed mid-encode on the hosted worker).
+const X264_SMALL = ['-x264-params', 'bframes=0:rc-lookahead=10:ref=1'];
 export const MAX_SPEED = 1.5;
 /** A scene may run this much longer than its narration before the rest is trimmed. */
 export const FIT_SLACK = 0.6;
@@ -314,7 +317,7 @@ export async function assembleVideo(opts: ProduceOptions, assets: OverlayAssets)
     await run('ffmpeg', [
       '-hide_banner', '-y', '-loglevel', 'error', '-stats', '-threads', '2', '-filter_complex_threads', '2', ...inputs,
       '-filter_complex', vf, '-map', '[v]', '-t', duration.toFixed(3),
-      '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), file,
+      '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', ...X264_SMALL, '-pix_fmt', 'yuv420p', '-r', String(FPS), file,
     ], (text) => {
       const m = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
       if (!m) return;
@@ -434,7 +437,7 @@ export async function assembleVideo(opts: ProduceOptions, assets: OverlayAssets)
     ].join(';');
     // The 1080x1920 encode runs beside nothing else in a small container: bound x264's
     // lookahead and reference buffers so the composite fits.
-    await run('ffmpeg', ['-hide_banner', '-y', '-loglevel', 'error', '-threads', '2', '-filter_complex_threads', '2', '-i', outFile, '-filter_complex', vf, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-x264-params', 'bframes=0:rc-lookahead=10:ref=1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', vertical]);
+    await run('ffmpeg', ['-hide_banner', '-y', '-loglevel', 'error', '-threads', '2', '-filter_complex_threads', '2', '-i', outFile, '-filter_complex', vf, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', ...X264_SMALL, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', vertical]);
   }
   rmSync(workDir, { recursive: true, force: true });
   for (const f of cleanup) if (existsSync(f)) unlinkSync(f);

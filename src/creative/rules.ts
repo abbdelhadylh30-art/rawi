@@ -74,6 +74,8 @@ const LANG_EN = { English: 'English', العربية: 'Arabic', Arabic: 'Arabic'
 const JOURNEY_KINDS = new Set<Scene['kind']>(['journey', 'listing', 'detail', 'feature', 'navigate', 'search']);
 
 const ARABIC = /[\u0600-\u06FF]/;
+/** Text a voice of the script's language can read: an English voice cannot speak an Arabic page's own words. */
+const readable = (text: string, brief: CreativeBrief): string => (brief.language === 'en' && ARABIC.test(text) ? '' : text);
 
 /** The plan's placeholder line for a journey scene, when it is short enough, in its own script and grounded in both languages.
  *  An Arabic page's own sentence is not an English line: an English voice cannot speak it. */
@@ -108,7 +110,8 @@ const audience = (b: CreativeBrief) => b.audience.trim();
 function writeScene(scene: Scene, mode: CreativeMode, ctx: Ctx): ScriptScene['narration'] {
   const { brief: b, labels, name } = ctx;
   const site = b.siteName;
-  const offer = noDot(b.offer);
+  // An English voice cannot speak an Arabic page's own words; the line stays true without quoting them.
+  const offer = noDot(readable(b.offer, b)) || `what ${site} offers`;
   const lang = langOf(scene);
   const targetAr = lang ? LANG_AR[lang] ?? lang : '';
   const targetEn = lang ? LANG_EN[lang] ?? lang : '';
@@ -171,8 +174,8 @@ export function writeHooks(mode: CreativeMode, ctx: Ctx): Hook[] {
   const { brief: b, duration: T } = ctx;
   const site = b.siteName;
   const host = b.hostname;
-  const headline = noDot(b.headline) || site;
-  const offer = noDot(b.offer);
+  const headline = noDot(readable(b.headline, b)) || site;
+  const offer = noDot(readable(b.offer, b));
   const first = b.interactions[0];
   if (mode === 'viral') {
     return [
@@ -221,8 +224,9 @@ export function writeRulesScript(brief: CreativeBrief, plan: Plan, options: Crea
   };
   const hooks = writeHooks(options.mode, { brief, labels: [], name: '', duration: options.duration });
   // Arabic narration of a non-Arabic page opens on the hook written in Arabic rather than one that quotes the English headline.
-  const arabicPage = /^ar/i.test(brief.pageLang || '') || /[\u0600-\u06FF]/.test(brief.headline);
-  const selectedHook = brief.language === 'ar' && !arabicPage && options.mode === 'professional' ? 1 : 0;
+  const arabicPage = /^ar/i.test(brief.pageLang || '') || ARABIC.test(brief.headline);
+  // Whichever language cannot quote the page's own words opens on the orientation hook instead of the one that quotes it.
+  const selectedHook = options.mode === 'professional' && (brief.language === 'ar' ? !arabicPage : arabicPage) ? 1 : 0;
   const scriptScenes: ScriptScene[] = scenes.map((scene, i) => {
     const ctx = ctxFor(scene);
     const narration = i === 0 ? hooks[selectedHook].narration : writeScene(scene, options.mode, ctx);
