@@ -96,6 +96,35 @@ Identical text, voice and performance are cached by hash, so re-edits are instan
 
 Each creative mode carries a `VoicePerformance` (rate, pitch, trailing pause) applied per provider. `edge-tts` also writes word-timed subtitles, which the editor groups into readable lines and burns in at the bottom of the frame; other providers get proportional timing. The final mix is normalised to -16 LUFS.
 
+## Manual mode
+
+`src/manual/` is a second way to make a video: the studio shows a real browser page on the worker and
+lets its owner drive it.
+
+- `session.ts` — one Chromium, one context, one page per session. The context gets the automatic
+  captures' address guard on every request, plus `acceptDownloads: false`, `serviceWorkers: 'block'`
+  and no WebSocket relay (a handshake is not a routed request, so the guard never sees one). Chrome's
+  screencast (`Page.startScreencast`) supplies the frames, acknowledged by frame number — without the
+  acknowledgement Chromium sends its first frame and then stops. A recording is the same frames written
+  on a fixed 25 fps clock into FFmpeg (`veryfast`, bounded x264), so pressing record reloads nothing;
+  `droppedFrames` counts what FFmpeg could not take in time. Inputs from the studio are checked
+  (`checkedInput`: clamped coordinates, an allow-list of keys, 500 characters of text) and applied one
+  after another — a press, its moves and its release are several browser commands each, and applied
+  concurrently a release can overtake its press.
+- `manager.ts` — sessions belong to owner-token hashes like jobs (`data/manual.json`, files under
+  `data/manual/<id>/`), are limited (live count, idle time, absolute age, clip and screenshot counts),
+  pruned by retention, and hold the automatic queue: a browser each is too much for one worker, and a
+  job that is recording holds the worker for the same reason. A restart closes what was live, keeps
+  finished clips and removes a clip cut off mid-encode.
+- `server.ts` — `/api/manual…` with the owner checks of `/api/jobs…`, and the live socket on
+  `/api/manual/:id/ws` (`ws` on the HTTP server's `upgrade`). It opens only for the worker's own address
+  or `RAWI_STUDIO_ORIGINS`, carries nothing until the owner token arrives in the first message, closes
+  after three wrong answers, and pushes frames at most every 90 ms.
+- the studio (`public/index.html`, `#manualPanel`) — the page as an `<img>` fed by the socket, pointer
+  and wheel events mapped to the viewport, keystrokes through a hidden input so mobile keyboards and
+  IMEs work, toolbar (record, screenshot, back/forward/reload, layout, end), clips and screenshots with
+  downloads, recent sessions.
+
 ## Security model
 
 | Threat | Control |
@@ -106,6 +135,7 @@ Each creative mode carries a `VoicePerformance` (rate, pitch, trailing pause) ap
 | Abuse of submissions | Per-address and per-owner hourly limits, counted from the forwarded client address behind Vercel and Railway; malformed requests do not consume budget. |
 | Jobs stuck after a restart | On boot, jobs left `running` are marked failed with an explanation; finished runs are pruned by count and age, and — before a capture starts — oldest first whenever the data volume has less free space than the capture needs. |
 | Malicious site driving the local API | Server refuses non-local `Host` headers, cross-origin `Origin` on writes, and requires `application/json`. |
+| Manual mode as a remote-controlled browser | Typed addresses are checked before loading and every request of the page is checked again on the hosted worker; downloads, service workers and page WebSockets are off; dialogs are dismissed, never accepted; the live socket needs the owner token in its first message and a listed origin; inputs are validated, clamped and applied in order; sessions are limited in time, count and output. |
 | Accidental destructive actions | Planning refuses unsafe targets; the executor re-checks; approval is required; nothing is typed into forms. |
 | Credential leakage | No credentials exist in v1. Login support must inject secrets only inside the worker and never write them to the manifest. |
 

@@ -2,6 +2,7 @@ import { rmSync, statfsSync } from 'node:fs';
 
 /** Free space a capture needs on the data volume beyond the capture's own minimum: room for raw footage. */
 export const STORAGE_MARGIN_BYTES = 450 * 1024 * 1024;
+const HOLD_MESSAGE = 'Queued: the worker is serving a live manual session; this capture starts when it ends.';
 import { join } from 'node:path';
 import { captureSite, DEFAULT_CREATIVE, loadManifest, normalizeInput, readSite, rerender, writeScriptFor, UrlGuardError } from './capture.ts';
 import { applyJudgement, judgeScript, releaseBlockersOf, type JudgeScores } from './creative/evaluate.ts';
@@ -46,6 +47,7 @@ export interface RunnerOptions {
  */
 export class JobRunner {
   private active: Promise<void> | null = null;
+  private gate: (() => boolean) | null = null;
   private listeners = new Map<string, Set<Listener>>();
   private store: JobStore;
   private dataDir: string;
@@ -272,10 +274,25 @@ export class JobRunner {
     for (const listener of this.listeners.get(job.id) ?? []) listener(job);
   }
 
+  /** While a manual session is live no automatic capture starts: a browser each is too much for one worker. */
+  setGate(gate: (() => boolean) | null): void {
+    this.gate = gate;
+    this.pump();
+  }
+
+  isBusy(): boolean {
+    return Boolean(this.active);
+  }
+
   private pump(): void {
     if (this.active) return;
     const next = this.store.list().find((j) => j.status === 'queued');
     if (!next) return;
+    if (this.gate?.()) {
+      // The reason is shown once; the job runs the moment the session ends.
+      if (next.message !== HOLD_MESSAGE) this.emit(this.store.update(next.id, { message: HOLD_MESSAGE }));
+      return;
+    }
     this.active = this.run(next.id).finally(() => {
       this.active = null;
       this.current = null;

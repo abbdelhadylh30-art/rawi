@@ -4,15 +4,21 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeF
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { open } from 'node:fs/promises';
 import { isIP } from 'node:net';
-import { DEFAULTS, PROJECT_ROOT } from './config.ts';
+import type { Duplex } from 'node:stream';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { DEVICES, DEFAULTS, PROJECT_ROOT } from './config.ts';
 import { normalizeInput } from './capture.ts';
 import { VOICES, edgeTtsAvailable } from './narrate.ts';
 import { JobRunner } from './runner.ts';
 import { JobStore } from './store.ts';
 import { llmConfigured } from './creative/llm.ts';
 import { AuditLog, ipFingerprint, ownerFingerprint } from './audit.ts';
-import { isPrivateAddress } from './guard.ts';
+import { isPrivateAddress, UrlGuardError } from './guard.ts';
 import { ApprovalBlocked } from './planning.ts';
+import { STORAGE_MARGIN_BYTES } from './runner.ts';
+import { ManualManager, hashManualOwner } from './manual/manager.ts';
+import { checkedInput } from './manual/session.ts';
+import { MANUAL_LIMITS, ManualError, publicManual, type ManualLimits, type ManualLayout, type ManualRecord } from './manual/types.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -43,8 +49,6 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const type = String(req.headers['content-type'] ?? '');
-  if (!type.startsWith('application/json')) throw new HttpError(415, 'Expected a JSON request.');
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
@@ -52,6 +56,10 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     if (size > MAX_BODY) throw new HttpError(413, 'Request body too large.');
     chunks.push(chunk as Buffer);
   }
+  // A POST without a body (a button that needs no options) is an empty object.
+  if (!size) return {};
+  const type = String(req.headers['content-type'] ?? '');
+  if (!type.startsWith('application/json')) throw new HttpError(415, 'Expected a JSON request.');
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
   } catch {
@@ -214,6 +222,21 @@ export interface ServerOptions {
   /** Front-proxy ranges (IPv4 CIDR): claims from these hops are charged to the claimed address *and* the
    *  hop's own budget is capped at PROXY_HOP_FACTOR × the limit, so a forged claim can never exceed that ceiling. */
   proxyCidrs?: string[];
+  /** Manual mode: a remote browser the studio shows live and drives. On unless disabled. */
+  manual?: boolean;
+  manualLimits?: Partial<ManualLimits>;
+  /** Browser origins allowed to open the live socket besides the worker's own address (comma-separated env on the worker). */
+  studioOrigins?: string[];
+  /** Where the studio opens the live socket when the API is reached through a proxy that does not carry sockets. */
+  manualWsUrl?: string;
+}
+
+/** Refusals from the manual mode carry their own status; the address guard's reasons are the user's to read. */
+function manualError(err: unknown, fallbackStatus = 400): HttpError {
+  if (err instanceof ManualError) return new HttpError(err.status, err.message);
+  if (err instanceof HttpError) return err;
+  if (err instanceof UrlGuardError) return new HttpError(400, err.code === 'private' ? 'That address is not allowed on this worker.' : err.message);
+  return new HttpError(fallbackStatus, err instanceof Error ? err.message : String(err));
 }
 
 export function createApp(options: ServerOptions) {
@@ -271,6 +294,31 @@ export function createApp(options: ServerOptions) {
     if (jobCounts.size > 10_000) jobCounts.clear();
     return null;
   };
+
+  // ---------- manual mode ----------
+  /** Live-socket listeners per session, told when a session's state changes. */
+  const stateListeners = new Map<string, Set<(record: ManualRecord) => void>>();
+  const manual = options.manual === false ? null : new ManualManager({
+    dataDir: options.dataDir,
+    allowPrivate: options.allowPrivate === true,
+    retentionHours: options.retentionHours ?? 72,
+    limits: options.manualLimits,
+    makeRoom: () => runner.ensureSpace('__manual__', STORAGE_MARGIN_BYTES),
+    onLiveChange: () => runner.setGate(manualGate),
+    onState: (record) => { for (const listener of stateListeners.get(record.id) ?? []) listener(record); },
+  });
+  const manualGate = () => (manual?.liveCount() ?? 0) > 0;
+  runner.setGate(manualGate);
+  const manualHash = (token: string | undefined) => (token ? hashManualOwner(token) : '');
+  const ownSession = (id: string, token: string | undefined, req: IncomingMessage): ManualRecord => {
+    const record = manual?.get(id, manualHash(token));
+    if (!manual || !record) {
+      auditEvent({ event: 'access.denied', path: `/api/manual/${id}`, reason: token ? 'wrong-owner' : 'no-token' }, req, token);
+      throw new HttpError(404, 'Unknown session.');
+    }
+    return record;
+  };
+  const liveSession = (id: string) => manual?.session(id);
 
   const ownerToken = (req: IncomingMessage, url: URL): string | undefined => {
     const header = req.headers[OWNER_HEADER];
@@ -489,6 +537,106 @@ export function createApp(options: ServerOptions) {
             return;
           }
         }
+        if (manual && path === '/api/manual' && method === 'GET') {
+          sendJson(res, 200, { sessions: manual.list(manualHash(token)).map(publicManual) });
+          return;
+        }
+        if (manual && path === '/api/manual' && method === 'POST') {
+          const address = clientAddress(req, addressOptions);
+          const issued = !token;
+          const owner = token ?? randomBytes(24).toString('base64url');
+          const body = await readJson(req);
+          if (!String(body.url ?? '').trim()) throw new HttpError(400, 'Enter a website address.');
+          // One browser at a time on the worker: an automatic capture that is recording holds it.
+          if (runner.isBusy()) {
+            auditEvent({ event: 'manual.busy' }, req, owner, address);
+            throw new HttpError(503, 'The worker is recording an automatic demo right now. Try again when it finishes.');
+          }
+          const limited = tooMany(rateKeys(address, hashOwner(owner), limitOf()));
+          if (limited) {
+            auditEvent({ event: 'rate.limited', scope: limited as 'ip' | 'owner' }, req, owner, address);
+            throw new HttpError(429, `Rate limit reached: ${options.maxJobsPerHour} captures and manual sessions per hour per ${limited}. Try again later.`);
+          }
+          const layout: ManualLayout = body.layout === 'mobile' ? 'mobile' : 'desktop';
+          const record = await manual.create(hashManualOwner(owner), String(body.url), layout).catch((err) => { throw manualError(err, 400); });
+          auditEvent({ event: 'manual.created', sessionId: record.id, layout }, req, owner, address);
+          sendJson(res, 201, { session: publicManual(record), ...(issued ? { owner } : {}) });
+          return;
+        }
+        const manualMatch = manual ? /^\/api\/manual\/([A-Za-z0-9-]+)(\/(screenshot|record|stop|layout|navigate|back|forward|reload|close|files\/[A-Za-z0-9.-]+))?$/.exec(path) : null;
+        if (manualMatch && manual) {
+          const record = ownSession(manualMatch[1], token, req);
+          const action = manualMatch[3];
+          const id = record.id;
+          if (action?.startsWith('files/')) {
+            const file = manual.filePath(id, action.slice('files/'.length));
+            if (!file) throw new HttpError(404, 'Unknown file.');
+            await serveFile(res, file);
+            return;
+          }
+          if (!action && method === 'GET') {
+            sendJson(res, 200, { session: publicManual(record) });
+            return;
+          }
+          if (!action && method === 'DELETE') {
+            manual.remove(id, manualHash(token));
+            auditEvent({ event: 'manual.deleted', sessionId: id }, req, token);
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+          if (action === 'close' && method === 'POST') {
+            // Ends the browser; clips and screenshots stay downloadable until the session is deleted or ages out.
+            await manual.close(id, 'It was ended by its owner.');
+            auditEvent({ event: 'manual.deleted', sessionId: id }, req, token);
+            sendJson(res, 200, { session: publicManual(record) });
+            return;
+          }
+          const session = liveSession(id);
+          if (!session) throw new HttpError(409, 'The session is closed; its clips and screenshots are still listed.');
+          if (method !== 'POST') throw new HttpError(405, 'Method not allowed.');
+          if (action === 'screenshot') {
+            const body = await readJson(req);
+            const shot = await session.screenshot(body.fullPage === true).catch((err) => { throw manualError(err, 409); });
+            auditEvent({ event: 'manual.screenshot', sessionId: id, fullPage: shot.fullPage }, req, token);
+            sendJson(res, 200, { shot, session: publicManual(record) });
+            return;
+          }
+          if (action === 'record') {
+            let recording: NonNullable<ManualRecord['recording']>;
+            try {
+              recording = session.startRecording();
+            } catch (err) {
+              throw manualError(err, 409);
+            }
+            auditEvent({ event: 'manual.recording', sessionId: id }, req, token);
+            sendJson(res, 200, { recording, session: publicManual(record) });
+            return;
+          }
+          if (action === 'stop') {
+            const clip = await session.stopRecording('user').catch((err) => { throw manualError(err, 409); });
+            auditEvent({ event: 'manual.clip', sessionId: id, durationSec: clip.durationSec, droppedFrames: clip.droppedFrames }, req, token);
+            sendJson(res, 200, { clip, session: publicManual(record) });
+            return;
+          }
+          if (action === 'layout') {
+            const body = await readJson(req);
+            const layout: ManualLayout = body.layout === 'mobile' ? 'mobile' : 'desktop';
+            await session.setLayout(layout).catch((err) => { throw manualError(err, 502); });
+            sendJson(res, 200, { session: publicManual(record) });
+            return;
+          }
+          if (action === 'navigate') {
+            const body = await readJson(req);
+            await session.navigate(String(body.url ?? '')).catch((err) => { throw manualError(err, 502); });
+            sendJson(res, 200, { session: publicManual(record) });
+            return;
+          }
+          if (action === 'back' || action === 'forward' || action === 'reload') {
+            await session[action]().catch((err) => { throw manualError(err, 502); });
+            sendJson(res, 200, { session: publicManual(record) });
+            return;
+          }
+        }
         if (path === '/api/whoami' && method === 'GET') {
           // Diagnostic: shows the caller how the worker resolved their address, so proxy trust can be verified live.
           const address = clientAddress(req, addressOptions);
@@ -508,6 +656,15 @@ export function createApp(options: ServerOptions) {
             director: { ai: llmConfigured(), rules: true },
             analysis: { maxPages: 12, maxDepth: 2 },
             tolerance: 'max(1.5s, 5%)',
+            manual: manual
+              ? {
+                  enabled: true, wsUrl: options.manualWsUrl ?? '', limits: manual.limits,
+                  layouts: (['desktop', 'mobile'] as ManualLayout[]).map((id) => {
+                    const profile = DEVICES[id];
+                    return { id, label: profile.label, width: profile.viewport.width, height: profile.viewport.height, video: `${profile.video.width * profile.deviceScaleFactor}×${profile.video.height * profile.deviceScaleFactor}` };
+                  }),
+                }
+              : { enabled: false },
             creative: {
               modes: [{ id: 'professional', label: 'Professional' }, { id: 'viral', label: 'Viral-style' }, { id: 'story', label: 'Brand story' }],
               durations: [15, 30, 45, 60, 90],
@@ -527,10 +684,138 @@ export function createApp(options: ServerOptions) {
     }
   });
 
+  // ---------- manual mode: the live socket ----------
+  // The socket is opened before the owner is known (a browser cannot set headers on it), so nothing
+  // flows until the owner token arrives in the first message; three wrong answers close it.
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+  const socketCounts = new Map<string, { count: number; resetAt: number }>();
+  const allowedOrigin = (origin: string | undefined, host: string | undefined): boolean => {
+    if (!origin) return true; // not a browser page: it still has to prove ownership
+    try {
+      const o = new URL(origin);
+      const own = new URL(`http://${host ?? 'localhost'}`).host;
+      return o.host === own || (options.studioOrigins ?? []).some((allowed) => allowed.replace(/\/$/, '') === o.origin);
+    } catch {
+      return false;
+    }
+  };
+  const refuseSocket = (socket: Duplex, status: number, text: string) => socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  const SOCKET_LIMIT = 90;
+  const socketLimited = (key: string): boolean => {
+    const now = Date.now();
+    const entry = socketCounts.get(key);
+    if (!entry || entry.resetAt < now) {
+      socketCounts.set(key, { count: 1, resetAt: now + 60_000 });
+      return false;
+    }
+    return ++entry.count > SOCKET_LIMIT;
+  };
+  if (manual) {
+    server.on('upgrade', (req, socket, head) => {
+      void (() => {
+        try {
+          if (options.expose !== true && !isLocalHostHeader(req.headers.host)) return refuseSocket(socket, 403, 'Forbidden');
+          const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+          const match = /^\/api\/manual\/([A-Za-z0-9-]+)\/ws$/.exec(url.pathname);
+          if (!match) return refuseSocket(socket, 404, 'Not Found');
+          const address = clientAddress(req, addressOptions);
+          if (socketLimited(`ip:${address.client}`)) {
+            auditEvent({ event: 'rate.limited', scope: 'socket' }, req, undefined, address);
+            return refuseSocket(socket, 429, 'Too Many Requests');
+          }
+          if (!allowedOrigin(req.headers.origin, req.headers.host)) {
+            auditEvent({ event: 'access.denied', path: `/api/manual/${match[1]}/ws`, reason: 'origin' }, req, undefined, address);
+            return refuseSocket(socket, 403, 'Forbidden');
+          }
+          sockets.handleUpgrade(req, socket, head, (ws) => attachLive(ws, match![1]));
+        } catch {
+          socket.destroy();
+        }
+      })();
+    });
+  }
+  const attachLive = (ws: WebSocket, id: string) => {
+    const session = liveSession(id);
+    if (!session || !manual) { ws.close(4000, 'The session is closed.'); return; }
+    let authed = false;
+    let attempts = 0;
+    let alive = true;
+    let pending: Buffer | null = null;
+    let nextFrameAt = 0;
+    let state = session.record;
+    let stateTimer: NodeJS.Timeout | null = null;
+    let unsubscribeFrame = () => {};
+    let unsubscribeState = () => {};
+    // Frames go out at most every 90 ms and only when the socket is not already holding 2 MB.
+    const push = (frame: Buffer) => {
+      if (!authed || ws.readyState !== ws.OPEN) return;
+      if (ws.bufferedAmount > 2 * 1024 * 1024) return;
+      if (Date.now() < nextFrameAt) { pending = frame; return; }
+      nextFrameAt = Date.now() + 90;
+      ws.send(frame, { binary: true });
+    };
+    const sendState = () => {
+      if (!authed || ws.readyState !== ws.OPEN) return;
+      ws.send(JSON.stringify({ t: 'state', session: publicManual(state) }));
+      if (state.status === 'closed' && ws.readyState === ws.OPEN) ws.close(4000, 'The session ended.');
+    };
+    const onState = (record: ManualRecord) => {
+      state = record;
+      if (stateTimer) return;
+      stateTimer = setTimeout(() => { stateTimer = null; sendState(); }, 120);
+    };
+    const authTimer = setTimeout(() => ws.close(4001, 'Authentication required'), 5000);
+    const flush = setInterval(() => {
+      if (pending && Date.now() >= nextFrameAt && ws.bufferedAmount < 1024 * 1024) { const frame = pending; pending = null; push(frame); }
+    }, 100);
+    const ping = setInterval(() => { if (!alive) return ws.terminate(); alive = false; ws.ping(); }, 30_000);
+    ws.on('pong', () => { alive = true; });
+    ws.on('error', () => {});
+    ws.on('close', () => {
+      clearTimeout(authTimer);
+      clearInterval(flush);
+      clearInterval(ping);
+      if (stateTimer) clearTimeout(stateTimer);
+      unsubscribeFrame();
+      unsubscribeState();
+    });
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) return;
+      let msg: Record<string, unknown>;
+      try { msg = JSON.parse(String(data)) as Record<string, unknown>; } catch { return; }
+      if (!authed) {
+        if (msg.t !== 'hello' || typeof msg.owner !== 'string') return;
+        const found = manual.authenticate(id, msg.owner);
+        if (!found || found !== session) {
+          attempts++;
+          auditEvent({ event: 'access.denied', path: `/api/manual/${id}/ws`, reason: 'wrong-owner' });
+          if (attempts >= 3) ws.close(4001, 'Not allowed');
+          return;
+        }
+        authed = true;
+        clearTimeout(authTimer);
+        auditEvent({ event: 'manual.joined', sessionId: id });
+        unsubscribeFrame = session.onFrame(push);
+        const listeners = stateListeners.get(id) ?? new Set();
+        listeners.add(onState);
+        stateListeners.set(id, listeners);
+        unsubscribeState = () => { listeners.delete(onState); };
+        ws.send(JSON.stringify({ t: 'welcome', session: publicManual(state) }));
+        const latest = session.currentFrame();
+        if (latest) { nextFrameAt = Date.now() + 90; ws.send(latest, { binary: true }); }
+        return;
+      }
+      if (msg.t === 'state') { sendState(); return; }
+      const input = checkedInput(msg, DEVICES[state.layout].viewport);
+      if (input) void session.input(input);
+    });
+  };
+
   return {
     server,
     runner,
     store,
+    manual,
     listen(): Promise<string> {
       const host = options.host ?? '127.0.0.1';
       const port = options.port ?? DEFAULTS.port;

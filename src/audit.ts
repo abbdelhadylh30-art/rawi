@@ -16,8 +16,15 @@ export type AuditEvent =
   | { event: 'job.cancelled'; jobId: string }
   | { event: 'job.deleted'; jobId: string }
   | { event: 'media.signed'; jobId: string; paths: number; ttlSec: number }
-  | { event: 'access.denied'; path: string; reason: 'no-token' | 'wrong-owner' | 'bad-signature' | 'expired' }
-  | { event: 'rate.limited'; scope: 'ip' | 'owner' }
+  | { event: 'manual.created'; sessionId: string; layout: string }
+  | { event: 'manual.busy' }
+  | { event: 'manual.joined'; sessionId: string }
+  | { event: 'manual.recording'; sessionId: string }
+  | { event: 'manual.clip'; sessionId: string; durationSec: number; droppedFrames: number }
+  | { event: 'manual.screenshot'; sessionId: string; fullPage: boolean }
+  | { event: 'manual.deleted'; sessionId: string }
+  | { event: 'access.denied'; path: string; reason: 'no-token' | 'wrong-owner' | 'bad-signature' | 'expired' | 'origin' }
+  | { event: 'rate.limited'; scope: 'ip' | 'owner' | 'socket' }
   | { event: 'jobs.quarantined'; count: number }
   | { event: 'job.analyzed'; jobId: string; segments: number; reused?: boolean }
   | { event: 'job.directed'; jobId: string; director: 'ai' | 'rules'; scenes: number; note: string }

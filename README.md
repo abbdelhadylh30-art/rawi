@@ -91,7 +91,20 @@ For Azure set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`; for ElevenLabs set `
 - The director never plans a click on anything that submits, sends, pays, deletes, logs in or leaves the site (external links, `tel:`, `mailto:`, WhatsApp). It never types into forms. Each click is checked again a moment before it happens.
 - In the studio, nothing is recorded until you approve the plan and the script.
 - On the hosted worker, every capture belongs to the browser that created it. The studio keeps a random owner token in `localStorage` and sends it as `x-rawi-owner` (or `?o=` on media links); the worker stores only its hash, so visitors cannot list, watch or delete one another's captures. A job without an owner hash is reachable by nobody — not even an anonymous caller — and on boot the worker assigns a random owner to any job left over from before ownership existed (the quarantine). The hosted worker also ignores `allowPrivate`: only the local studio (`npm start`, bound to `127.0.0.1`) can capture local addresses.
+- Manual mode is a remote browser, so it gets the same guard twice: the address you type is checked before the browser loads it and, on the hosted worker, every request the page makes — navigation, frame, image — is checked again; a main-frame navigation to a private address is refused and reported in the session notes. The live socket carries nothing until the owner token arrives in its first message (three wrong answers close it) and only opens for the worker's own address or an origin listed in `RAWI_STUDIO_ORIGINS`. Every key, coordinate and text from the studio is validated before it reaches the browser, and inputs are applied in arrival order.
 - Client addresses for the rate limits are read the fail-closed way: Railway's edge rewrites `x-forwarded-for` / `x-real-ip` with the address it saw, so that address is what counts. Vercel's `x-vercel-forwarded-for` passes through Railway untouched and could be forged by anyone calling the Railway domain directly, so it is honoured only when the request proves it came through Vercel — a shared secret (`RAWI_PROXY_KEY` on the worker, sent as `x-rawi-proxy` by the front proxy) or a `RAWI_TRUSTED_PROXY_IPS` entry matching the proxy hop. Without that proof every visitor of the hosted studio shares the proxy's budget, which is safe but tighter. `GET /api/whoami` shows how the worker resolved the caller, so the trust can be verified on the live deployment.
+
+## Manual mode
+
+Directed demos are not the only way to make a video. Switch the toggle at the top of the studio to **Manual mode**: Rawi opens the site in a browser on the worker and shows it to you live. You click, scroll and type; press **Record** and the same picture becomes a video; **Screenshot** keeps the moment (what you see, or the whole page).
+
+- The layouts are the same viewports as the automatic captures: **Desktop** (1440×900 video) and **Mobile** (390×844). Switching the layout loads the page again in the other viewport.
+- Clips are MP4 (H.264, 25 fps) and screenshots are PNG; both stay downloadable from the session until it ages out (the retention setting).
+- Pressing record reloads nothing: the recording is the same frames the live view shows, written on a fixed clock. A clip shorter than a second is refused rather than kept.
+- Tabs the site opens replace the view. Dialog boxes (`alert`, `confirm`) are dismissed, never accepted. Downloads and service workers are off, and no WebSocket from the page is relayed.
+- It is a real browser on the worker: whatever the site does with your clicks is between you and the site. Do not sign into accounts or type passwords in a manual session — the clip and the screenshots would contain it.
+
+Manual sessions are limited like captures: one live session per worker (an automatic capture waits while one is live, and the other way round), closed after 5 minutes without input or 15 minutes at most, a recording stops by itself at 3 minutes, at most 10 clips and 40 screenshots per session. `RAWI_MANUAL_*` changes these (see Deploy); `RAWI_MANUAL=off` switches the mode off.
 
 ## Website intelligence and the AI director
 
@@ -143,6 +156,7 @@ Every rendered video gets a measured technical score (frame size, frame rate, na
 - The built-in writer quotes English page copy inside Arabic lines rather than translating it; configure a language model for fully Arabic narration of English sites, and review the Arabic lines either way.
 - Authenticated areas are not supported yet.
 - Sites that block headless browsers will fail to load; the manifest records what failed.
+- Manual mode films a headless browser at the viewport's size: no audio, no microphone, and no cursor from your own computer (one is drawn into the page instead). On the mobile layout a press is a tap; drags are not emulated. A page that never repaints shows a still picture until something moves.
 
 ## Deploy
 
@@ -159,7 +173,7 @@ Railway, step by step:
 4. **Generate a public domain** for the service. The frontend's rewrite in `vercel.json` (repo root) must point at it — it currently targets `https://rawi-production-2eb5f61a.up.railway.app`, Railway's generated domain for the `rawi` service in the `production` environment. If you rename the service or prefer a cleaner name (e.g. generate a domain named `rawi-worker`), update the `destination` in `vercel.json` to match.
 5. Vercel → the `rawi` project → **Settings → Git** → connect `abbdelhadylh30-art/rawi`. From then on every push to `main` deploys the frontend (the deployable files live at the repo root, so no Root Directory setting is needed).
 
-Env vars the worker accepts: `RAWI_DATA_DIR` (default `/data`), `RAWI_MAX_JOBS_PER_HOUR` (default 12 per client address and per owner), `RAWI_MAX_RUNS` (finished runs kept, default 40), `RAWI_RETENTION_HOURS` (default 72), `RAWI_JOB_TIMEOUT_MIN` (default 20), `RAWI_LLM_BASE_URL` / `RAWI_LLM_API_KEY` / `RAWI_LLM_MODEL` (optional scriptwriting model), `RAWI_PROXY_KEY` and `RAWI_TRUSTED_PROXY_IPS` (see Safety: how the front proxy's client address is trusted), `PORT` (set by the platform).
+Env vars the worker accepts: `RAWI_DATA_DIR` (default `/data`), `RAWI_MAX_JOBS_PER_HOUR` (default 12 per client address and per owner), `RAWI_MAX_RUNS` (finished runs kept, default 40), `RAWI_RETENTION_HOURS` (default 72), `RAWI_JOB_TIMEOUT_MIN` (default 20), `RAWI_LLM_BASE_URL` / `RAWI_LLM_API_KEY` / `RAWI_LLM_MODEL` (optional scriptwriting model), `RAWI_PROXY_KEY` and `RAWI_TRUSTED_PROXY_IPS` (see Safety: how the front proxy's client address is trusted), `PORT` (set by the platform). Manual mode: `RAWI_MANUAL=off` disables it; `RAWI_MANUAL_SESSION_MIN` (15), `RAWI_MANUAL_IDLE_SEC` (300), `RAWI_MANUAL_RECORD_SEC` (180), `RAWI_MANUAL_CLIPS` (10) and `RAWI_MANUAL_SHOTS` (40) set its limits; `RAWI_WS_ORIGIN` (e.g. `wss://worker.up.railway.app`) tells the studio where to open the live socket when `/api` is reached through a proxy that does not carry sockets (it defaults to `RAILWAY_PUBLIC_DOMAIN`), and `RAWI_STUDIO_ORIGINS` lists the browser origins allowed to open it (e.g. `https://studio.example`).
 
 For the worker alone, without Docker: `RAWI_DATA_DIR=./data node worker/server.ts` — same API, same UI at the worker's own origin.
 

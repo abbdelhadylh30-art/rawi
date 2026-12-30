@@ -347,6 +347,57 @@
   .stages li.done{color:var(--muted)}
   .stages li.done i{border-color:var(--ok);background:var(--ok)}
   .stages li.done i::after{content:'';width:7px;height:4px;border-left:2px solid #0b0c11;border-bottom:2px solid #0b0c11;transform:rotate(-45deg) translate(0,-1px)}
+    /* manual mode */
+  body.manual #captureForm,body.manual #progress,body.manual .form>p.note,body.manual #autoHead{display:none}
+  #manualPanel[hidden]{display:none}
+  #uiSeg{margin-bottom:16px}
+  #manualPanel{display:flex;flex-direction:column;gap:16px}
+  #manualPanel h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+  #manualPanel .lead{margin:2px 0 0;color:var(--muted);font-size:13px}
+  #manualSessionsBody .row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px 10px;padding:10px 12px}
+  #manualSessionsBody .row .ghost{grid-column:2;grid-row:1 / span 2;justify-self:end;padding:6px 8px}
+  #manualSessionsBody .meta{grid-column:1;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  #manualSessionsBody .devs{font-size:11.5px}
+  .pill.is-live{background:rgba(52,211,153,.12);color:var(--ok)}
+  .pill.closed{background:var(--panel-2);color:var(--muted)}
+  .mhead{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .mhead .title{min-width:0;flex:1 1 240px}
+  .mhead h2{margin:0 0 3px;font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--text);text-transform:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mtools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .rec{border:0;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;font-size:13.5px;padding:10px 14px;display:inline-flex;align-items:center;gap:9px;transition:background .15s,opacity .15s}
+  .rec:hover{background:#c01f1f}
+  .rec.stop{background:#1f2430;box-shadow:0 0 0 1px var(--line-2) inset}
+  .rec.stop .lamp{background:#ef4444;animation:pulse 1.2s ease-in-out infinite}
+  .rec .lamp{width:9px;height:9px;border-radius:50%;background:#fff;display:block}
+  .rec:disabled{opacity:.5;cursor:not-allowed}
+  .rec b{font-variant-numeric:tabular-nums;font-weight:700}
+  .maddr{display:flex;align-items:center;gap:8px;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--panel-2)}
+  .maddr input{flex:1;min-width:0;background:#0f1117;border:1px solid var(--line-2);border-radius:8px;color:var(--text);font:12.5px var(--mono);padding:7px 10px}
+  .maddr input:focus{outline:0;border-color:var(--accent)}
+  .mstage{padding:20px 20px 14px}
+  .mview{position:relative;margin:0 auto;width:100%;aspect-ratio:16/9;background:#0e1016;overflow:hidden;border:1px solid var(--line-2);border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair;outline:none;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+  .mview.mobile{max-width:340px;aspect-ratio:390/844;border-radius:26px}
+  .mview img{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
+  .mview input.keys{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;border:0;padding:0;background:transparent;color:transparent;caret-color:transparent}
+  .mcenter{position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;color:var(--text);font-weight:600;background:rgba(14,16,22,.9);text-align:center;padding:20px}
+  .mcenter small{color:var(--muted);font-weight:500;font-size:12.5px}
+  .mcenter.off{display:none}
+  .mmeta{display:flex;flex-wrap:wrap;gap:8px 18px;padding:0 20px;font-size:12px;color:var(--muted);align-items:center}
+  .mmeta b{color:var(--text)}
+  .mmeta .soon{color:var(--warn);font-weight:600}
+  .msec{padding:6px 20px 8px}
+  .msec h3{margin:14px 0 10px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+  .mcard{background:var(--panel-2);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .mcard video,.mcard.shot img{display:block;width:100%;height:auto;background:#0e1016}
+  .mcard video{aspect-ratio:16/9;object-fit:contain}
+  .mcard .mrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 12px;font-size:12px;color:var(--muted)}
+  .mcard .mrow b{color:var(--text)}
+  .mcard .mrow a{margin-left:auto;color:var(--accent-2);font-weight:600}
+  .mcard .mrow .warn{color:var(--warn)}
+  .mnotes{padding:2px 20px 20px;font-size:12.5px;color:var(--muted)}
+  .mnotes li{margin:5px 0;line-height:1.45}
+  .mnotes time{color:var(--dim);font-variant-numeric:tabular-nums;margin-right:6px}
   .stages li.on{background:var(--panel-2);color:var(--text)}
   .stages li.on i{border-color:var(--accent);animation:ring 1.2s ease-in-out infinite}
   .stages li.on b{color:var(--text)}
@@ -368,9 +419,15 @@
 <div class="wrap">
 <main>
   <section class="card form" aria-labelledby="formTitle">
-    <div>
+    <div class="seg accent" id="uiSeg" role="tablist" aria-label="Studio mode">
+      <button type="button" data-ui="auto" role="tab" class="on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5 13 8l-4.6 1.3L7 14z"/></svg>Directed demo</button>
+      <button type="button" data-ui="manual" role="tab" id="manualTab"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.6v4.8L10.6 8z" fill="currentColor" stroke="none"/></svg>Manual mode</button>
+    </div>
+    <div id="autoHead">
+      <div>
       <h1 id="formTitle">New project</h1>
       <p class="lead">Rawi reads your site, proposes scenes, and films them in a desktop and a mobile browser.</p>
+      </div>
     </div>
     <form id="captureForm" autocomplete="off">
       <div class="field" style="margin-bottom:18px">
@@ -449,6 +506,31 @@
       <div class="msg"><span id="progressMsg">Starting…</span><b id="progressPct">0%</b></div>
     </div>
     <p class="note">Videos are MP4 (H.264) with narration where selected; screenshots are full-resolution PNG. A directed demo of five scenes takes about two minutes.</p>
+    <div id="manualPanel" hidden>
+      <div>
+        <h1 id="manualTitle">Manual mode</h1>
+        <p class="lead">Rawi opens the site in a browser on the worker and shows it to you live. You click, scroll and type. Press record and the same picture becomes a video; take screenshots at any moment.</p>
+      </div>
+      <form id="manualForm" autocomplete="off">
+        <div class="field" style="margin-bottom:14px">
+          <label for="manualUrl">Website address</label>
+          <div class="url"><span>https://</span><input id="manualUrl" placeholder="yoursite.com" required spellcheck="false" inputmode="url"></div>
+        </div>
+        <div class="field" style="margin-bottom:16px">
+          <label>Layout</label>
+          <div class="seg accent" id="manualLayout">
+            <button type="button" data-v="desktop" class="on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5"/></svg>Desktop</button>
+            <button type="button" data-v="mobile"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12.5h2"/></svg>Mobile</button>
+          </div>
+        </div>
+        <button class="primary" type="submit" id="manualOpen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.6v4.8L10.6 8z" fill="currentColor" stroke="none"/></svg><span>Open the site</span></button>
+      </form>
+      <p class="hint" id="manualHint"></p>
+      <div id="manualSessions">
+        <h2 style="margin:0 0 6px">Recent manual sessions</h2>
+        <div id="manualSessionsBody"></div>
+      </div>
+    </div>
   </section>
 
   <section class="card result" id="resultCard" aria-live="polite">
@@ -492,6 +574,7 @@
     pages: Number(localStorage.getItem('sr.pages')) || 3,
     source: null,
     busy: false,
+    ui: localStorage.getItem('sr.ui') || 'auto',
   };
 
   /* ---------- API (live server or embedded demo) ---------- */
@@ -891,6 +974,7 @@
   }
 
   function renderResult() {
+    if (state.ui === 'manual') return renderManual();
     const job = state.current;
     const body = $('#resultBody');
     if (!job || !job.manifest) {
@@ -1247,7 +1331,7 @@
 
   /* ---------- keyboard: 1 / 2 / 3 switch view ---------- */
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('input,textarea') || !state.current?.manifest) return;
+    if (state.ui !== 'auto' || e.target.matches('input,textarea') || !state.current?.manifest) return;
     const map = { '1': 'desktop', '2': 'mobile', '3': 'split' };
     const v = map[e.key];
     if (v && (v !== 'split' || available(state.current).length === 2)) {
@@ -1255,6 +1339,410 @@
       localStorage.setItem('sr.view', v);
       renderResult();
     }
+  });
+
+
+  /* ---------- manual mode: a live page you drive yourself ---------- */
+  const manual = { session: null, socket: null, authed: false, frames: 0, objectUrl: '', reconnects: 0, triedSameOrigin: false, closing: false, timer: null, lastMove: 0, lastKeyAt: 0, busy: false, center: '', artsKey: '', notesKey: -1 };
+  const manualConfig = () => configCache?.manual || { enabled: false };
+  const hostOf = (u) => { try { return new URL(u).hostname; } catch { return u; } };
+  const layoutOf = (id) => (manualConfig().layouts || []).find((l) => l.id === id) || (id === 'mobile' ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  const manualFile = (name) => `/api/manual/${manual.session.id}/files/${encodeURIComponent(name)}${ownerQuery()}`;
+  const downloadName = (file) => `rawi-${manual.session.layout}-${file}`;
+  const sendInput = (msg) => { if (manual.socket && manual.socket.readyState === 1 && manual.authed) manual.socket.send(JSON.stringify(msg)); };
+  const trash = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.7 9h6.6l.7-9M6.6 7.5v3.5M9.4 7.5v3.5"/></svg>';
+
+  function setUi(ui) {
+    state.ui = ui === 'manual' ? 'manual' : 'auto';
+    localStorage.setItem('sr.ui', state.ui);
+    document.body.classList.toggle('manual', state.ui === 'manual');
+    $('#uiSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.ui === state.ui));
+    $('#manualPanel').hidden = state.ui !== 'manual';
+    if (state.ui === 'manual') {
+      if (state.source) state.source.close();
+      state.source = null;
+      renderManual();
+      loadManualSessions();
+    } else {
+      if (manual.socket) { manual.socket.onclose = null; manual.socket.close(); manual.socket = null; manual.authed = false; }
+      stopClock();
+      renderResult();
+      renderProgress();
+    }
+  }
+  $('#uiSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-ui]'); if (b && !b.disabled) setUi(b.dataset.ui); });
+  $('#manualLayout').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    $('#manualLayout').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  });
+
+  async function openManual() {
+    const url = $('#manualUrl').value.trim();
+    if (!url) return toast('Enter a website address.', true);
+    if (manual.busy) return;
+    manual.busy = true;
+    const layout = $('#manualLayout').querySelector('button.on')?.dataset.v || 'desktop';
+    const btn = $('#manualOpen');
+    btn.disabled = true;
+    btn.querySelector('span').textContent = 'Opening the site…';
+    setStatus('Opening the site', true);
+    try {
+      const { session } = await api('/api/manual', { method: 'POST', body: JSON.stringify({ url, layout }) });
+      if (manual.socket) { manual.socket.onclose = null; manual.socket.close(); manual.socket = null; manual.authed = false; }
+      if (manual.objectUrl) URL.revokeObjectURL(manual.objectUrl);
+      Object.assign(manual, { objectUrl: '', frames: 0, session, closing: false, center: '', reconnects: 0, triedSameOrigin: !manualConfig().wsUrl });
+      renderManual();
+      connectManual();
+      loadManualSessions();
+    } catch (err) {
+      toast(err.message, true);
+      setStatus('Ready', false);
+    } finally {
+      manual.busy = false;
+      btn.disabled = false;
+      btn.querySelector('span').textContent = 'Open the site';
+    }
+  }
+  $('#manualForm').addEventListener('submit', (e) => { e.preventDefault(); openManual(); });
+
+  /* ---------- the live socket ---------- */
+  const sameOriginWs = () => location.origin.replace(/^http/, 'ws');
+  function connectManual() {
+    const session = manual.session;
+    if (!session) return;
+    if (manual.socket) { const old = manual.socket; manual.socket = null; old.onclose = null; old.close(); }
+    manual.authed = false;
+    if (session.status !== 'live') return renderManual();
+    const base = manualConfig().wsUrl && !manual.triedSameOrigin ? manualConfig().wsUrl : sameOriginWs();
+    let ws;
+    try { ws = new WebSocket(`${base}/api/manual/${session.id}/ws`); } catch (err) { manual.center = `Live view unavailable: ${err.message}`; return renderManual(); }
+    manual.socket = ws;
+    manual.center = 'Connecting…';
+    renderCenter();
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', owner }));
+    ws.onmessage = (e) => {
+      if (typeof e.data !== 'string') {
+        // A frame of the page: shown at once; the previous one is released.
+        if (manual.objectUrl) URL.revokeObjectURL(manual.objectUrl);
+        manual.objectUrl = URL.createObjectURL(e.data);
+        const img = $('#liveImg'); if (img) img.src = manual.objectUrl;
+        manual.frames++; manual.center = ''; renderCenter();
+        if (Date.now() - (manual.metaAt || 0) > 700) { manual.metaAt = Date.now(); renderMeta(); }
+        return;
+      }
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (msg.t === 'welcome') { manual.authed = true; manual.reconnects = 0; }
+      if (msg.t === 'welcome' || msg.t === 'state') { manual.session = msg.session; renderManualState(); }
+      if (msg.t === 'bye') { manual.closing = true; toast(msg.reason ? `Session ended: ${msg.reason}` : 'The session ended.'); }
+    };
+    ws.onerror = () => {};
+    ws.onclose = (e) => {
+      if (manual.socket !== ws) return;
+      manual.socket = null; manual.authed = false;
+      if (manual.closing) return refreshManual();
+      // A proxy that does not carry sockets: the page's own origin is tried once, then a few reconnects.
+      if (e.code === 1006 && manualConfig().wsUrl && !manual.triedSameOrigin) { manual.triedSameOrigin = true; return connectManual(); }
+      if (e.code === 4000 || e.code === 4001 || e.code === 1008) return refreshManual();
+      if (manual.reconnects++ < 5) { manual.center = 'Reconnecting…'; renderCenter(); setTimeout(connectManual, 1000); }
+      else { manual.center = 'The live view lost its connection. End the session and open the site again.'; renderCenter(); }
+    };
+  }
+  async function refreshManual() {
+    const id = manual.session?.id;
+    if (!id) return;
+    try { const { session } = await api(`/api/manual/${id}`); manual.session = session; manual.closing = false; renderManual(); loadManualSessions(); }
+    catch (err) { toast(err.message, true); }
+  }
+  function renderCenter() {
+    const c = $('#liveCenter');
+    if (!c) return;
+    c.classList.toggle('off', manual.session?.status === 'live' && !manual.center);
+    if (manual.center) c.innerHTML = `${esc(manual.center)}<small>Click into the page to give it keyboard focus.</small>`;
+  }
+
+  /* ---------- rendering ---------- */
+  function toolsHtml() {
+    const s = manual.session;
+    const live = s.status === 'live';
+    const rec = !!s.recording;
+    return `${rec
+      ? `<button type="button" class="rec stop" data-m="stop"><span class="lamp"></span><span>Stop</span><b id="recClock">0:00</b></button>`
+      : `<button type="button" class="rec" data-m="record" ${live ? '' : 'disabled'}><span class="lamp"></span><span>Record</span></button>`}
+      <button type="button" class="ghost" data-m="shot" ${live ? '' : 'disabled'}>Screenshot</button>
+      <select class="select" id="shotKind" style="width:auto;margin:0;flex:0 0 auto" ${live ? '' : 'disabled'}><option value="viewport">What I see</option><option value="full">Whole page</option></select>
+      <span style="width:1px;height:22px;background:var(--line)"></span>
+      <button type="button" class="ghost" data-m="back" title="Back" aria-label="Back" ${live ? '' : 'disabled'}>←</button>
+      <button type="button" class="ghost" data-m="forward" title="Forward" aria-label="Forward" ${live ? '' : 'disabled'}>→</button>
+      <button type="button" class="ghost" data-m="reload" title="Reload" aria-label="Reload" ${live ? '' : 'disabled'}>↻</button>
+      <select class="select" id="liveLayout" style="width:auto;margin:0;flex:0 0 auto" ${live && !rec ? '' : 'disabled'}>${(manualConfig().layouts || [{ id: 'desktop' }, { id: 'mobile' }]).map((l) => `<option value="${l.id}" ${l.id === s.layout ? 'selected' : ''}>${l.id === 'mobile' ? 'Mobile' : 'Desktop'}</option>`).join('')}</select>
+      ${live ? `<button type="button" class="ghost danger" data-m="end">End session</button>` : `<button type="button" class="ghost danger" data-m="delete">Delete</button>`}`;
+  }
+  const clipHtml = (c) => `<div class="mcard"><video controls playsinline preload="metadata" src="${manualFile(c.file)}"></video><div class="mrow"><b>${fmtSec(c.durationSec)}</b><span>${c.width}×${c.height}</span>${c.droppedFrames ? `<span class="warn">${c.droppedFrames} frames dropped</span>` : ''}<a href="${manualFile(c.file)}" download="${downloadName(c.file)}">Download MP4</a></div></div>`;
+  const shotHtml = (sh) => `<div class="mcard shot"><a href="${manualFile(sh.file)}" download="${downloadName(sh.file)}" title="Download"><img src="${manualFile(sh.file)}" loading="lazy" alt="Screenshot of the page"></a><div class="mrow"><b>${sh.width}×${sh.height}</b><span>${sh.fullPage ? 'whole page' : 'view'}</span><a href="${manualFile(sh.file)}" download="${downloadName(sh.file)}">Download PNG</a></div></div>`;
+
+  function renderManual() {
+    if (state.ui !== 'manual') return;
+    const root = $('#resultBody');
+    const s = manual.session;
+    if (!s) {
+      root.innerHTML = `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M2.5 7.5h19M8 20.5h8M12 17v3.5"/></svg><h3>Open a site and drive it yourself</h3><p>Enter a website address on the left. Rawi opens it in a browser on the worker and streams it here: click, scroll and type as you would at home. <b>Record</b> films what you do; <b>Screenshot</b> keeps a moment.</p></div>`;
+      setStatus('Ready', false);
+      return;
+    }
+    const live = s.status === 'live';
+    const layout = layoutOf(s.layout);
+    manual.artsKey = ''; manual.notesKey = -1;
+    root.innerHTML = `
+      <div class="mhead">
+        <div class="title"><h2>${esc(s.title || hostOf(s.url))}</h2><div class="url-line"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></div></div>
+        <div class="mtools" id="mtools">${toolsHtml()}</div>
+      </div>
+      <form class="maddr" id="maddr"><span style="color:var(--dim);font-size:12px">Address</span><input id="maddrInput" value="${esc(s.url)}" spellcheck="false" ${live ? '' : 'disabled'} aria-label="Address of the page"></form>
+      <div class="mstage">
+        <div class="mview ${s.layout}" id="liveView" style="aspect-ratio:${layout.width}/${layout.height}" tabindex="0" aria-label="The live page: click, scroll and type here">
+          <img id="liveImg" alt="Live page" ${manual.objectUrl ? `src="${manual.objectUrl}"` : ''}>
+          <div class="mcenter ${live && !manual.center ? 'off' : ''}" id="liveCenter">${live ? `${esc(manual.center || 'Connecting…')}<small>Click into the page to give it keyboard focus.</small>` : 'The session is closed. Its clips and screenshots are still downloadable.'}</div>
+          <input id="liveKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Keystrokes go to the page">
+        </div>
+      </div>
+      <div class="mmeta" id="mmeta"></div>
+      <div class="msec" id="marts"></div>
+      <div class="mnotes"><ul id="mnotes"></ul></div>`;
+    bindLive();
+    renderManualState();
+  }
+
+  function renderMeta() {
+    const s = manual.session;
+    const el = $('#mmeta');
+    if (!s || !el) return;
+    const limits = manualConfig().limits || {};
+    if (s.status !== 'live') { el.innerHTML = `<span>Closed ${fmtTime(s.closedAt || s.createdAt)}${s.closeReason ? ` · ${esc(s.closeReason)}` : ''}</span>`; return; }
+    const idleIn = Math.max(0, Math.round((Date.parse(s.lastInputAt) + limits.idleSec * 1000 - Date.now()) / 1000));
+    const closesIn = Math.max(0, (Date.parse(s.createdAt) + limits.maxSessionSec * 1000 - Date.now()) / 1000);
+    const left = s.recording ? Math.max(0, s.recording.maxSec - (Date.now() - Date.parse(s.recording.startedAt)) / 1000) : 0;
+    el.innerHTML = `<span>${s.layout === 'mobile' ? 'Mobile' : 'Desktop'} · video ${layoutOf(s.layout).width}×${layoutOf(s.layout).height} · MP4</span>
+      ${s.recording ? `<span class="soon">Recording stops by itself in <b>${fmtClock(left)}</b></span>` : ''}
+      <span class="${idleIn <= 60 ? 'soon' : ''}">${idleIn <= 60 ? `Closing in <b>${idleIn}</b> s unless you click or type` : `Closes after ${Math.round(limits.idleSec / 60)} min without input`}</span>
+      <span>Session ends in <b>${fmtClock(closesIn)}</b> at most</span>
+      ${manual.socket && manual.authed ? `<span>${manual.frames} frames received</span>` : ''}`;
+  }
+
+  function renderManualState() {
+    if (state.ui !== 'manual') return;
+    const s = manual.session;
+    if (!s || !$('#mtools')) { renderManual(); return; }
+    $('#mtools').innerHTML = toolsHtml();
+    const addr = $('#maddrInput');
+    if (addr && document.activeElement !== addr && !addr.disabled) addr.value = s.url;
+    const center = $('#liveCenter');
+    if (center && s.status !== 'live') { center.classList.remove('off'); center.innerHTML = 'The session is closed. Its clips and screenshots are still downloadable.'; }
+    else if (center && !manual.center) center.classList.add('off');
+    renderMeta();
+    const artsKey = `${s.clips.length}|${s.shots.length}|${s.clips.at(-1)?.file ?? ''}`;
+    if (artsKey !== manual.artsKey) {
+      manual.artsKey = artsKey;
+      $('#marts').innerHTML = s.clips.length || s.shots.length
+        ? `${s.clips.length ? `<h3>Clips</h3><div class="mgrid">${s.clips.map(clipHtml).join('')}</div>` : ''}${s.shots.length ? `<h3>Screenshots</h3><div class="mgrid">${s.shots.map(shotHtml).join('')}</div>` : ''}`
+        : `<h3>Clips and screenshots</h3><p class="hint" style="margin:0">Nothing yet. Press <b>Record</b> while you use the site, or <b>Screenshot</b> to keep a moment.</p>`;
+    }
+    if (s.notes.length !== manual.notesKey) {
+      manual.notesKey = s.notes.length;
+      $('#mnotes').innerHTML = [...s.notes].reverse().map((n) => `<li><time>${new Date(n.at).toLocaleTimeString()}</time>${esc(n.text)}</li>`).join('');
+    }
+    if (s.status === 'live' && s.recording) startClock(); else stopClock();
+    setStatus(s.status === 'live' ? (s.recording ? 'Recording' : 'Live session') : 'Session closed', !!s.recording);
+  }
+  function startClock() {
+    if (manual.timer) return;
+    manual.timer = setInterval(() => {
+      const s = manual.session;
+      if (!s?.recording) return stopClock();
+      const el = $('#recClock');
+      if (el) el.textContent = fmtClock((Date.now() - Date.parse(s.recording.startedAt)) / 1000);
+      renderMeta();
+    }, 250);
+  }
+  function stopClock() { clearInterval(manual.timer); manual.timer = null; }
+
+  /* ---------- input: pointer, wheel, keyboard ---------- */
+  const KEY_NAMES = { Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowLeft: 'ArrowLeft', ArrowUp: 'ArrowUp', ArrowRight: 'ArrowRight', ArrowDown: 'ArrowDown' };
+  const keyName = (key) => KEY_NAMES[key] || (/^F([1-9]|1[0-2])$/.test(key) ? key : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^[0-9]$/.test(key) ? `Digit${key}` : null);
+  function onLiveKey(e) {
+    if (e.key === 'Escape') return e.target.blur();
+    const mod = [e.ctrlKey && 'Control', e.metaKey && 'Meta', e.altKey && 'Alt'].filter(Boolean);
+    // Printable characters arrive through the input event, which also covers mobile keyboards and IMEs.
+    if (e.key.length === 1 && !mod.length) return;
+    const name = keyName(e.key);
+    if (!name) return;
+    e.preventDefault();
+    manual.lastKeyAt = Date.now();
+    // A bare modifier travels with the key it modifies.
+    if (!mod.length && (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta')) return;
+    const key = [...mod, name].join('+');
+    if (!e.repeat) { sendInput({ t: 'key', key, down: true }); sendInput({ t: 'key', key, down: false }); }
+  }
+  function onLiveBeforeInput(e) {
+    e.preventDefault();
+    const type = e.inputType || '';
+    if (/^insert/.test(type)) { if (e.data) sendInput({ t: 'text', text: e.data }); return; }
+    // Soft keyboards delete without a key press of their own; a desktop's own Backspace already went out.
+    if (/^delete/.test(type) && Date.now() - manual.lastKeyAt > 150) { const key = type === 'deleteWordBackward' ? 'Control+Backspace' : 'Backspace'; sendInput({ t: 'key', key, down: true }); sendInput({ t: 'key', key, down: false }); }
+  }
+  function bindLive() {
+    const view = $('#liveView');
+    const keys = $('#liveKeys');
+    if (!view) return;
+    const point = (e) => {
+      const l = layoutOf(manual.session.layout);
+      const r = view.getBoundingClientRect();
+      return { x: Math.max(0, Math.min(l.width, Math.round(((e.clientX - r.left) * l.width) / r.width))), y: Math.max(0, Math.min(l.height, Math.round(((e.clientY - r.top) * l.height) / r.height))) };
+    };
+    let drag = null;
+    view.addEventListener('pointerdown', (e) => {
+      if (manual.session?.status !== 'live' || e.button > 0) return;
+      e.preventDefault();
+      view.focus({ preventScroll: true });
+      keys?.focus({ preventScroll: true });
+      const p = point(e);
+      try { view.setPointerCapture(e.pointerId); } catch { /* a pointer that cannot be captured still sends its events */ }
+      drag = { id: e.pointerId, startX: p.x, startY: p.y, lastX: p.x, lastY: p.y, moved: false, touch: e.pointerType === 'touch', at: Date.now() };
+      if (!drag.touch) sendInput({ t: 'down', x: p.x, y: p.y });
+    });
+    view.addEventListener('pointermove', (e) => {
+      if (manual.session?.status !== 'live') return;
+      const p = point(e);
+      if (drag && drag.id === e.pointerId && drag.touch) {
+        if (!drag.moved && Math.hypot(p.x - drag.startX, p.y - drag.startY) > 12) drag.moved = true;
+        if (drag.moved) { if (p.x !== drag.lastX || p.y !== drag.lastY) sendInput({ t: 'wheel', dx: p.x - drag.lastX, dy: p.y - drag.lastY }); drag.lastX = p.x; drag.lastY = p.y; }
+        return;
+      }
+      const now = Date.now();
+      if (now - manual.lastMove < 30) return;
+      manual.lastMove = now;
+      sendInput({ t: 'move', x: p.x, y: p.y });
+    });
+    const finish = (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const d = drag;
+      drag = null;
+      const p = point(e);
+      if (d.touch) { if (!d.moved && Date.now() - d.at < 700) { sendInput({ t: 'down', x: p.x, y: p.y }); sendInput({ t: 'up' }); } }
+      else sendInput({ t: 'up' });
+    };
+    view.addEventListener('pointerup', finish);
+    view.addEventListener('pointercancel', finish);
+    view.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (manual.session?.status !== 'live') return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? view.clientHeight : 1;
+      sendInput({ t: 'wheel', dx: Math.round(e.deltaX * unit), dy: Math.round(e.deltaY * unit) });
+    }, { passive: false });
+    view.addEventListener('contextmenu', (e) => e.preventDefault());
+    keys?.addEventListener('keydown', onLiveKey);
+    keys?.addEventListener('beforeinput', onLiveBeforeInput);
+    keys?.addEventListener('compositionend', (e) => { if (e.data) sendInput({ t: 'text', text: e.data }); });
+    $('#maddr')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = $('#maddrInput').value.trim();
+      if (v) manualAction('navigate', { url: v });
+    });
+  }
+
+  /* ---------- actions ---------- */
+  async function manualAction(action, body) {
+    const s = manual.session;
+    if (!s) return;
+    try {
+      const out = await api(`/api/manual/${s.id}/${action}`, { method: 'POST', body: JSON.stringify(body || {}) });
+      if (out.session) { manual.session = out.session; if (out.session.status !== 'live') manual.closing = true; }
+      if (action === 'layout' && out.session) renderManual();
+      else renderManualState();
+      if (out.clip) toast(`Clip saved: ${fmtSec(out.clip.durationSec)}${out.clip.droppedFrames ? ` (${out.clip.droppedFrames} frames dropped)` : ''}`);
+      if (out.shot) toast('Screenshot saved.');
+      if (out.session?.status !== 'live') loadManualSessions();
+    } catch (err) {
+      toast(err.message, true);
+      if (/closed|Unknown session/i.test(err.message)) refreshManual();
+      else renderManualState();
+    }
+  }
+  async function endManual() {
+    await manualAction('close');
+    manual.closing = true;
+    if (manual.socket) { manual.socket.onclose = null; manual.socket.close(); manual.socket = null; manual.authed = false; }
+    renderManualState();
+    setStatus('Ready', false);
+  }
+  $('#resultBody').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-m]');
+    if (!b || b.disabled || state.ui !== 'manual') return;
+    const a = b.dataset.m;
+    if (a === 'record') return manualAction('record');
+    if (a === 'stop') return manualAction('stop');
+    if (a === 'shot') return manualAction('screenshot', { fullPage: $('#shotKind')?.value === 'full' });
+    if (a === 'back' || a === 'forward' || a === 'reload') return manualAction(a);
+    if (a === 'end') return endManual();
+    if (a === 'delete') {
+      if (!confirm('Delete this session and its clips and screenshots?')) return;
+      try { await api(`/api/manual/${manual.session.id}`, { method: 'DELETE' }); } catch (err) { return toast(err.message, true); }
+      manual.session = null;
+      renderManual();
+      loadManualSessions();
+    }
+  });
+  $('#resultBody').addEventListener('change', (e) => {
+    if (e.target.id === 'liveLayout' && e.target.value !== manual.session?.layout) manualAction('layout', { layout: e.target.value });
+  });
+
+  /* ---------- sessions ---------- */
+  async function loadManualSessions() {
+    if (state.ui !== 'manual') return;
+    const limits = manualConfig().limits || {};
+    $('#manualHint').textContent = manualConfig().enabled
+      ? `Public sites only. A session closes after ${Math.round(limits.idleSec / 60)} min without input and ${Math.round(limits.maxSessionSec / 60)} min at most; a recording stops by itself at ${Math.round(limits.maxRecordingSec / 60)} min; up to ${limits.maxClips} clips and ${limits.maxShots} screenshots per session.`
+      : 'Manual mode is switched off on this worker.';
+    try {
+      const { sessions } = await api('/api/manual');
+      const body = $('#manualSessionsBody');
+      if (!sessions.length) { body.innerHTML = '<p class="hint">No manual sessions yet.</p>'; return; }
+      body.innerHTML = sessions.slice(0, 12).map((s) => `<div class="row ${manual.session?.id === s.id ? 'on' : ''}" data-mid="${s.id}">
+        <div class="name"><b>${esc(s.title || hostOf(s.url))}</b><small>${esc(s.url)}</small></div>
+        <button type="button" class="ghost danger" data-mdel="${s.id}" title="Delete session" aria-label="Delete session">${trash}</button>
+        <div class="meta"><span class="pill ${s.status === 'live' ? 'is-live' : 'closed'}"><i></i>${s.status === 'live' ? 'live' : 'closed'}</span><span class="devs">${s.layout === 'mobile' ? 'mobile' : 'desktop'} · ${s.clips.length} clip${s.clips.length === 1 ? '' : 's'} · ${s.shots.length} shot${s.shots.length === 1 ? '' : 's'}</span></div>
+      </div>`).join('');
+      if (!manual.session) { const live = sessions.find((s) => s.status === 'live'); if (live) selectManual(live.id); }
+    } catch (err) {
+      $('#manualSessionsBody').innerHTML = `<p class="hint">${esc(err.message)}</p>`;
+    }
+  }
+  async function selectManual(id) {
+    if (manual.session?.id === id) return;
+    if (manual.socket) { manual.socket.onclose = null; manual.socket.close(); manual.socket = null; manual.authed = false; }
+    manual.frames = 0; manual.center = ''; manual.reconnects = 0;
+    manual.triedSameOrigin = !manualConfig().wsUrl;
+    try {
+      const { session } = await api(`/api/manual/${id}`);
+      manual.session = session; manual.closing = false;
+      renderManual();
+      if (session.status === 'live') connectManual();
+      loadManualSessions();
+    } catch (err) { toast(err.message, true); }
+  }
+  $('#manualSessionsBody').addEventListener('click', async (e) => {
+    const del = e.target.closest('button[data-mdel]');
+    if (del) {
+      e.stopPropagation();
+      if (!confirm('Delete this session and its files?')) return;
+      try { await api(`/api/manual/${del.dataset.mdel}`, { method: 'DELETE' }); } catch (err) { return toast(err.message, true); }
+      if (manual.session?.id === del.dataset.mdel) manual.session = null;
+      renderManual();
+      loadManualSessions();
+      return;
+    }
+    const row = e.target.closest('.row[data-mid]');
+    if (row) selectManual(row.dataset.mid);
   });
 
   /* ---------- boot ---------- */
@@ -1270,6 +1758,7 @@
         $('#planningHint').textContent = 'No language model is configured on this worker, so the rule-based director plans the scenes and the model review is unavailable. The website map still works.';
       }
       if (config.allowPrivate === false) $('#allowPrivateRow').style.display = 'none';
+      if (!config.manual?.enabled || DEMO) { $('#manualTab').disabled = true; $('#manualTab').title = 'Manual mode is not available here.'; }
       if (config.edgeTts === false && !config.narrationConfigured?.azure && !config.narrationConfigured?.elevenlabs) {
         narrSeg.querySelector('[data-v="none"]').click();
         $('#narrationField').insertAdjacentHTML('beforeend', '<p class="hint">No speech service found. Run <code>pip install edge-tts</code> or set Azure / ElevenLabs keys to enable narration.</p>');
@@ -1282,16 +1771,19 @@
       if (running || last) await selectJob((running || last).id);
       else renderResult();
       renderProgress();
+      setUi(state.ui);
       if (DEMO) toast('Static preview with a real capture of ' + DEMO.job.manifest.url + '. Run Rawi locally to direct your own sites.');
     } catch (err) {
       setStatus('Offline', false);
       toast(err.message, true);
       renderResult();
     }
-    $('#url').focus();
+    (state.ui === 'manual' ? $('#manualUrl') : $('#url')).focus();
   })();
 })();
 </script>
+</body>
+</html>
 <script>
   fetch('/api/config').then((r) => { if (!r.ok) throw 0; }).catch(() => {
     const b = document.createElement('div');
@@ -1300,5 +1792,3 @@
     document.body.appendChild(b);
   });
 </script>
-</body>
-</html>
