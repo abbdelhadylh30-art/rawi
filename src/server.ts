@@ -661,7 +661,7 @@ export function createApp(options: ServerOptions) {
                   enabled: true, wsUrl: options.manualWsUrl ?? '', limits: manual.limits,
                   layouts: (['desktop', 'mobile'] as ManualLayout[]).map((id) => {
                     const profile = DEVICES[id];
-                    return { id, label: profile.label, width: profile.viewport.width, height: profile.viewport.height, video: `${profile.video.width * profile.deviceScaleFactor}×${profile.video.height * profile.deviceScaleFactor}` };
+                    return { id, label: profile.label, width: profile.viewport.width, height: profile.viewport.height, video: `${profile.video.width}×${profile.video.height}` };
                   }),
                 }
               : { enabled: false },

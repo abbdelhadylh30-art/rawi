@@ -18,6 +18,8 @@ export type ManualInput =
 export interface ManualClip {
   file: string;
   at: string;
+  /** The layout the session had when this clip was recorded. */
+  layout: ManualLayout;
   durationSec: number;
   width: number;
   height: number;
@@ -30,6 +32,8 @@ export interface ManualClip {
 export interface ManualShot {
   file: string;
   at: string;
+  /** The layout the session had when this screenshot was taken. */
+  layout: ManualLayout;
   fullPage: boolean;
   width: number;
   height: number;
@@ -73,7 +77,7 @@ export interface ManualRecord {
   clips: ManualClip[];
   shots: ManualShot[];
   notes: ManualNote[];
-  recording?: { startedAt: string; maxSec: number } | null;
+  recording?: { startedAt: string; maxSec: number; layout: ManualLayout } | null;
   lastInputAt: string;
 }
 

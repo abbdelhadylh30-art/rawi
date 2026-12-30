@@ -303,7 +303,7 @@ export class ManualSession {
     const recorder = new FrameRecorder(join(this.dir, `.clip-${this.record.clips.length + 1}.part.mp4`));
     this.recorder = recorder;
     recorder.start(this.frame);
-    const recording = { startedAt: now(), maxSec: this.options.limits.maxRecordingSec };
+    const recording = { startedAt: now(), maxSec: this.options.limits.maxRecordingSec, layout: this.record.layout };
     this.record.recording = recording;
     this.touch();
     this.options.onChange();
@@ -319,6 +319,7 @@ export class ManualSession {
     this.recordTimer = null;
     const recorder = this.recorder;
     const startedAt = this.record.recording?.startedAt ?? now();
+    const layout = this.record.recording?.layout ?? this.record.layout;
     this.recorder = null;
     this.record.recording = null;
     this.options.onChange();
@@ -337,7 +338,7 @@ export class ManualSession {
       }
       const file = `clip-${String(this.record.clips.length + 1).padStart(2, '0')}.mp4`;
       renameSync(recorder.file, join(this.dir, file));
-      const clip: ManualClip = { file, at: startedAt, ...info, droppedFrames: recorder.dropped, stoppedBy };
+      const clip: ManualClip = { file, at: startedAt, layout, ...info, droppedFrames: recorder.dropped, stoppedBy };
       this.record.clips.push(clip);
       if (stoppedBy !== 'user') this.note(stoppedBy === 'limit' ? `The recording stopped at the ${Math.round(info.durationSec)}-second limit.` : stoppedBy === 'layout-switch' ? 'The recording was finished to switch layout.' : 'The recording was finished when the session ended.');
       this.options.onChange();
@@ -361,7 +362,7 @@ export class ManualSession {
       assertStorageAvailable(this.dir, 60 * 1024 * 1024);
       await page.screenshot({ path, type: 'png', fullPage, ...(fullPage ? { scale: 'css' as const } : {}), timeout: 15_000 });
       const bytes = readFileSync(path);
-      const shot: ManualShot = { file, at: now(), fullPage, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), bytes: bytes.length };
+      const shot: ManualShot = { file, at: now(), fullPage, layout: this.record.layout, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), bytes: bytes.length };
       this.record.shots.push(shot);
       this.options.onChange();
       return shot;

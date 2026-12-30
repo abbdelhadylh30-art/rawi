@@ -108,13 +108,39 @@ Residual risks, stated:
   session would record the session. The README says so.
 - WebRTC from the page is not restricted.
 
-## 6. Production — pending
+## 6. Production — verified after the push
 
-Not deployed yet: pushing to `main` needs an approval in the Fleet dashboard, and the two requests made
-while this was built lapsed unapproved. When pushed, the remaining steps are: confirm the Railway
-deploy of the storage fix (`6a23956`) and the manual mode (`4ad3cab`); set two non-secret settings on
-the Railway service — `RAWI_STUDIO_ORIGINS=https://rawi.abdelhadygabriel.me` (so the studio's socket is
-admitted) and `RAWI_WS_ORIGIN=wss://rawi-production-2eb5f61a.up.railway.app` (so the studio opens the
-socket straight to the worker when the front proxy does not carry sockets); then the same
-studio-in-a-browser run against the live site on Athmn (readable only from Railway) and the estate
-site, and a re-run of the Arabic estate job that the full volume refused.
+Pushed to `main` with the owner's approval: `main` = `f330742216fe` (storage fix `75273ed`, report
+`05ecd50`, manual mode `04952eb`, this report `f330742`). Railway deployments of `f330742` succeeded
+(`66178ad6`, and `36a2e33c` again after the setting below); Vercel serves the new studio.
+
+| Check on the live site | Result |
+| --- | --- |
+| `/api/config` | `manual.enabled: true`; `wsUrl: wss://rawi-production-2eb5f61a.up.railway.app` (from Railway's own `RAILWAY_PUBLIC_DOMAIN`, so `RAWI_WS_ORIGIN` was not needed); limits 15 min / 5 min idle / 3 min per recording / 10 clips / 40 screenshots / one live session |
+| Storage fix (`6a23956`) | A probe job that was refused with "out of storage (297 MB free)" before now passes the space check (it fails later on its unresolvable address, as meant). The automatic Arabic estate job `prod-estate-30-ar`, refused for storage before, completed: **29.8 s for a 30 s target, released with no blockers, five files downloaded** in 64 s |
+| Socket through the front proxy | `wss://rawi.abdelhadygabriel.me/api/manual/:id/ws` → HTTP 404: the Vercel rewrite does not carry WebSocket upgrades |
+| Socket straight to the worker | Admitted once `RAWI_STUDIO_ORIGINS=https://rawi.abdelhadygabriel.me` was set on the service; a foreign origin (`https://evil.example`) → 403; a wrong owner token → closed 4001 with nothing received |
+| The studio's choice | In both live runs the studio opened the socket straight to the Railway domain named in `wsUrl` (open after 632 ms and 250 ms); one socket per session, closed 4000 when the session ended; no console errors |
+
+Live runs of the public studio (`https://rawi.abdelhadygabriel.me`) in a real browser, hosted settings:
+
+| Site | Open → first picture | Desktop clip | Mobile clip | Screenshot | Downloads |
+| --- | --- | --- | --- | --- | --- |
+| `athmn.com` (readable only from Railway; its CDN blocks this sandbox) | 2.5 s | 6.76 s · 169 frames at 25 fps · 1440×900 · 1.50 MB | 2.92 s · 73 frames · 390×844 · 0.54 MB | 1440×900 PNG · 226 KB | `200`, `video/mp4` with byte ranges, `image/png` |
+| `athmn.abdelhadygabriel.me` (Arabic estate site) | 4.5 s | 7.2 s · 1440×900 · 683 KB | 2.4 s · 390×844 · 38 KB | 1440×900 PNG · 424 KB | `200` |
+
+No frame was dropped on the worker in either run; a frame extracted from the Athmn clip shows the page
+sharp with its own colours. The sessions were ended from the studio and their files stayed listed.
+
+Two things the live run showed, fixed in the follow-up commit: the download name used the layout the
+session had at download time (a desktop clip offered as `rawi-mobile-…` after switching), and the
+configuration advertised 780×1688 for mobile video where Chrome's screencast frames are the
+viewport's 390×844. A clip and a screenshot now remember the layout they were taken in.
+
+Still not verified on production: the restart path with a live session (the worker restarted twice
+during deployment; the sessions open before a restart did not reappear as live, but they belonged to
+other owner tokens, so that is not evidence — the automatic test covers it locally); a session left
+to close by itself on the idle limit; a heavy site's CPU cost while recording (the two sites above
+are light). The AI director and the review remain off on production until a language model is
+configured (`RAWI_LLM_BASE_URL` / `RAWI_LLM_API_KEY` / `RAWI_LLM_MODEL`); manual mode does not need
+one.

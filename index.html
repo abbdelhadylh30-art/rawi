@@ -1348,7 +1348,8 @@
   const hostOf = (u) => { try { return new URL(u).hostname; } catch { return u; } };
   const layoutOf = (id) => (manualConfig().layouts || []).find((l) => l.id === id) || (id === 'mobile' ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   const manualFile = (name) => `/api/manual/${manual.session.id}/files/${encodeURIComponent(name)}${ownerQuery()}`;
-  const downloadName = (file) => `rawi-${manual.session.layout}-${file}`;
+  // A clip or screenshot is named for the layout it was taken in, not the one the session has now.
+  const downloadName = (file, layout) => `rawi-${layout || manual.session.layout}-${file}`;
   const sendInput = (msg) => { if (manual.socket && manual.socket.readyState === 1 && manual.authed) manual.socket.send(JSON.stringify(msg)); };
   const trash = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 4.5h11M6.5 4.5v-2h3v2M4 4.5l.7 9h6.6l.7-9M6.6 7.5v3.5M9.4 7.5v3.5"/></svg>';
 
@@ -1478,8 +1479,8 @@
       <select class="select" id="liveLayout" style="width:auto;margin:0;flex:0 0 auto" ${live && !rec ? '' : 'disabled'}>${(manualConfig().layouts || [{ id: 'desktop' }, { id: 'mobile' }]).map((l) => `<option value="${l.id}" ${l.id === s.layout ? 'selected' : ''}>${l.id === 'mobile' ? 'Mobile' : 'Desktop'}</option>`).join('')}</select>
       ${live ? `<button type="button" class="ghost danger" data-m="end">End session</button>` : `<button type="button" class="ghost danger" data-m="delete">Delete</button>`}`;
   }
-  const clipHtml = (c) => `<div class="mcard"><video controls playsinline preload="metadata" src="${manualFile(c.file)}"></video><div class="mrow"><b>${fmtSec(c.durationSec)}</b><span>${c.width}×${c.height}</span>${c.droppedFrames ? `<span class="warn">${c.droppedFrames} frames dropped</span>` : ''}<a href="${manualFile(c.file)}" download="${downloadName(c.file)}">Download MP4</a></div></div>`;
-  const shotHtml = (sh) => `<div class="mcard shot"><a href="${manualFile(sh.file)}" download="${downloadName(sh.file)}" title="Download"><img src="${manualFile(sh.file)}" loading="lazy" alt="Screenshot of the page"></a><div class="mrow"><b>${sh.width}×${sh.height}</b><span>${sh.fullPage ? 'whole page' : 'view'}</span><a href="${manualFile(sh.file)}" download="${downloadName(sh.file)}">Download PNG</a></div></div>`;
+  const clipHtml = (c) => `<div class="mcard"><video controls playsinline preload="metadata" src="${manualFile(c.file)}"></video><div class="mrow"><b>${fmtSec(c.durationSec)}</b><span>${c.width}×${c.height}</span>${c.droppedFrames ? `<span class="warn">${c.droppedFrames} frames dropped</span>` : ''}<a href="${manualFile(c.file)}" download="${downloadName(c.file, c.layout)}">Download MP4</a></div></div>`;
+  const shotHtml = (sh) => `<div class="mcard shot"><a href="${manualFile(sh.file)}" download="${downloadName(sh.file, sh.layout)}" title="Download"><img src="${manualFile(sh.file)}" loading="lazy" alt="Screenshot of the page"></a><div class="mrow"><b>${sh.width}×${sh.height}</b><span>${sh.fullPage ? 'whole page' : 'view'}</span><a href="${manualFile(sh.file)}" download="${downloadName(sh.file, sh.layout)}">Download PNG</a></div></div>`;
 
   function renderManual() {
     if (state.ui !== 'manual') return;

@@ -242,6 +242,7 @@ test('a manual session streams the page, takes input, records, screenshots and s
   assert.ok(clip.durationSec > 1.5 && clip.durationSec < 3.5, `duration ${clip.durationSec}`);
   assert.deepEqual([clip.width, clip.height], [1440, 900]);
   assert.equal(clip.stoppedBy, 'user');
+  assert.equal(clip.layout, 'desktop', 'a clip remembers the layout it was recorded in');
   assert.equal(clip.droppedFrames, 0);
   const path = join(dataDir, 'manual', session.id, clip.file);
   assert.ok(statSync(path).size > 1000);
@@ -253,6 +254,7 @@ test('a manual session streams the page, takes input, records, screenshots and s
   assert.equal(shot.status, 200, shot.text);
   const saved = shot.body.shot;
   assert.ok(saved.width >= 1440 && saved.bytes > 500);
+  assert.equal(saved.layout, 'desktop');
   const file = await call(base, `/api/manual/${session.id}/files/${clip.file}`, { owner: ownerA });
   assert.equal(file.status, 200);
   assert.equal(file.headers.get('content-type'), 'video/mp4');
