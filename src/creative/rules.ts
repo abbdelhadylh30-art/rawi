@@ -73,10 +73,14 @@ const LANG_EN = { English: 'English', العربية: 'Arabic', Arabic: 'Arabic'
 /** Scenes planned from the website map: they carry the page's own sentence as a narration placeholder. */
 const JOURNEY_KINDS = new Set<Scene['kind']>(['journey', 'listing', 'detail', 'feature', 'navigate', 'search']);
 
-/** The plan's placeholder line for a journey scene, when it is short enough and grounded in both languages. */
+const ARABIC = /[\u0600-\u06FF]/;
+
+/** The plan's placeholder line for a journey scene, when it is short enough, in its own script and grounded in both languages.
+ *  An Arabic page's own sentence is not an English line: an English voice cannot speak it. */
 function plannedLine(scene: Scene, brief: CreativeBrief): ScriptScene['narration'] | undefined {
   const { en, ar } = scene.narration ?? { en: '', ar: '' };
   if (!en || !ar) return undefined;
+  if (ARABIC.test(en) || !ARABIC.test(ar)) return undefined;
   if (countWords(en) > 28 || countWords(ar) > 22) return undefined;
   if (failingLines([en], brief, 'en').length || failingLines([ar], brief, 'ar').length) return undefined;
   return { en, ar };
@@ -84,6 +88,7 @@ function plannedLine(scene: Scene, brief: CreativeBrief): ScriptScene['narration
 
 /** Built-in line for a journey scene whose placeholder cannot be spoken as it stands: screen action only, no claims. */
 function journeyLine(scene: Scene, mode: CreativeMode): ScriptScene['narration'] {
+  // Each language keeps only a title it can speak.
   const title = noDot(scene.title);
   const byKind: Partial<Record<Scene['kind'], [string, string]>> = {
     listing: ['Scroll through the listing and open any item.', 'مرّر عبر القائمة وافتح أي عنصر.'],
@@ -93,7 +98,9 @@ function journeyLine(scene: Scene, mode: CreativeMode): ScriptScene['narration']
   };
   const pair = byKind[scene.kind] ?? ['Watch the page respond.', 'شاهد الصفحة تستجيب.'];
   const opener = mode === 'viral' ? 'This is the part worth seeing.' : mode === 'story' ? 'The story moves a step further.' : '';
-  return { en: `${title}. ${opener ? `${opener} ` : ''}${pair[0]}`, ar: `${title}. ${pair[1]}` };
+  const enTitle = ARABIC.test(title) ? '' : title;
+  const arTitle = ARABIC.test(title) ? title : '';
+  return { en: `${enTitle ? `${enTitle}. ` : ''}${opener ? `${opener} ` : ''}${pair[0]}`, ar: `${arTitle ? `${arTitle}. ` : ''}${pair[1]}` };
 }
 const langOf = (scene: Scene) => (scene.kind === 'language' ? (scene.title.includes('العربية') ? 'العربية' : 'English') : '');
 const audience = (b: CreativeBrief) => b.audience.trim();

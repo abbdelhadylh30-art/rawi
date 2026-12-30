@@ -485,3 +485,17 @@ test('a line that would crowd scenes out of the storyboard is shortened at a sen
   const kept = fitLines(script, ['a', 'b', 'c'], { mode: 'professional', duration: 120 }, 'en');
   assert.equal(kept.script.scenes[0].narration.en, long.en, 'a long target leaves the line alone');
 });
+
+test('a line is only ever spoken in its own script: an Arabic page narrated in English never gets Arabic words as its English line', async () => {
+  const { analysis } = await analyse('realestate');
+  const listing = analysis.pages.find((pg) => pg.type === 'listing' && pg.status === 'ok')!;
+  // The page's own description stands in for an Arabic site's sentence.
+  listing.description = 'تصفح العقارات المميزة في المنطقة الشرقية. عمارات استثمارية وأراضٍ سكنية.';
+  const plan = rulePlanFromMap(analysis);
+  const arabicScene = plan.scenes.find((sc) => sc.kind === 'listing')!;
+  assert.ok(/[\u0600-\u06FF]/.test(arabicScene.narration.en), 'the placeholder carries the page\\u2019s Arabic sentence');
+  const script = await writeScript({ evidence: evidenceFromAnalysis(analysis, [listing.id]), plan, options: { mode: 'professional', duration: 45, platform: 'web', captionStyle: 'subtitle' }, url: analysis.entryUrl, language: 'en' }, { llm: null });
+  const line = script.scenes.find((sc) => sc.id === arabicScene.id)!.narration;
+  assert.ok(!/[\u0600-\u06FF]/.test(line.en), `English line has no Arabic script: ${line.en}`);
+  assert.ok(/[\u0600-\u06FF]/.test(line.ar), 'the Arabic line is Arabic');
+});
